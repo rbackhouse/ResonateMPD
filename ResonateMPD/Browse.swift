@@ -9,6 +9,7 @@ import SwiftUI
 
 struct Browse: View {
     @Binding var server: MPDServer
+    @Binding var connectionPool: MPDConnectionPool
 
     @State private var visibility: NavigationSplitViewVisibility = .all
     @StateObject private var artistsModel = ArtistsModel()
@@ -18,70 +19,215 @@ struct Browse: View {
     @Binding var isShowingSheet: Bool
 
     var body: some View {
-        HStack(alignment: .top) {
-            Text("Browse")
-                .font(.largeTitle)
-                .fontWeight(.bold)
-                .padding(.leading)
-            Spacer()
-            Button(action: showConnectionsSheet) {
-                HStack {
-                    Image(systemName: "app.connected.to.app.below.fill")
-                        .padding(.bottom, 2)
-                        .padding(.top, 2)
-                }
-                .frame(maxWidth: 35)
+        VStack(spacing: 0) {
+            // Header with gradient background
+            headerView
+            
+            // Main content
+            NavigationSplitView(columnVisibility: $visibility) {
+                sidebarView
+            } detail: {
+                Artists(server: $server, connectionPool: $connectionPool).environmentObject(artistsModel)
             }
-            .buttonStyle(.borderedProminent)
-            .padding(.trailing)
-        }
-        .padding(.leading)
-        NavigationSplitView(columnVisibility: $visibility) {
-            List {
-                NavigationLink(destination: Artists(server: $server).environmentObject(artistsModel)) {
-                    Label(" Artists", systemImage: "music.microphone").font(.title3).padding(.top, 5).padding(.bottom, 5)
-                }
-                NavigationLink(destination: Albums(server: $server).environmentObject(albumsModel)) {
-                    Label(" Albums", systemImage: "rectangle.stack").font(.title3).padding(.top, 5).padding(.bottom, 5)
-                }
-                NavigationLink(destination: Genres(server: $server).environmentObject(genresModel)) {
-                    Label(" Genres", systemImage: "guitars").font(.title3).padding(.top, 5).padding(.bottom, 5)
-                }
-                NavigationLink(destination: Playlists(server: $server).environmentObject(playlistsModel)) {
-                    Label(" Playlists", systemImage: "music.note.list").font(.title3).padding(.top, 5).padding(.bottom, 5)
-                }
-            }
-        } detail: {
-            Artists(server:$server).environmentObject(artistsModel)
         }
         .onAppear {
-            artistsModel.setServer(server: server)
-            albumsModel.setServer(server: server)
-            genresModel.setServer(server: server)
-            playlistsModel.setServer(server: server)
-
-            Task {
-                await artistsModel.fetchArtists()
-                await albumsModel.fetchAlbums()
-                await genresModel.fetchAGenres()
-                //await playlistsModel.fetchPlaylists()
-            }
+            setupModels()
         }
         .onChange(of: server) {
             print(">>> Browse Server changed")
-            artistsModel.setServer(server: server)
-            albumsModel.setServer(server: server)
-            playlistsModel.setServer(server: server)
-
-            Task {
-                await artistsModel.fetchArtists()
-                await albumsModel.fetchAlbums()
-                await playlistsModel.fetchPlaylists()
+            setupModels()
+        }
+    }
+    
+    // MARK: - Header View
+    private var headerView: some View {
+        ZStack {
+            // Gradient background
+            LinearGradient(
+                gradient: Gradient(colors: [
+                    Color.blue.opacity(0.8),
+                    Color.purple.opacity(0.6),
+                    Color.clear
+                ]),
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .frame(height: 100)
+            
+            // Header content
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Browse")
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                    
+                    if !server.host.isEmpty {
+                        Text("Connected to \(server.host):\(server.port)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                
+                Spacer()
+                
+                connectionButton
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+        }
+        .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 4)
+    }
+    
+    // MARK: - Connection Button
+    private var connectionButton: some View {
+        Button(action: showConnectionsSheet) {
+            Image(systemName: "app.connected.to.app.below.fill")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 44, height: 44)
+                .background(
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.blue, .purple],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
+                )
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(1.0)
+        .animation(.easeInOut(duration: 0.1), value: false)
+    }
+    
+    // MARK: - Sidebar View
+    private var sidebarView: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Navigation links
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(navigationItems, id: \.title) { item in
+                        NavigationLink(destination: item.destination) {
+                            navigationRow(item: item)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 8)
+            }
+        }
+        .background(Color(.systemBackground))
+    }
+    
+    // MARK: - Navigation Row
+    private func navigationRow(item: NavigationItem) -> some View {
+        HStack(spacing: 16) {
+            // Icon with background
+            ZStack {
+                Circle()
+                    .fill(item.color.opacity(0.15))
+                    .frame(width: 36, height: 36)
+                
+                Image(systemName: item.icon)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(item.color)
+            }
+            
+            // Title and subtitle
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(.primary)
+                
+                Text(item.subtitle)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundColor(.secondary)
+            }
+            
+            Spacer()
+            
+            // Chevron
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(Color.clear)
+        .contentShape(Rectangle())
+        .hoverEffect(.highlight)
+    }
+    
+    // MARK: - Navigation Items
+    private var navigationItems: [NavigationItem] {
+        [
+            NavigationItem(
+                title: "Artists",
+                subtitle: "Browse by artist",
+                icon: "music.microphone",
+                color: .blue,
+                destination: AnyView(Artists(server: $server, connectionPool: $connectionPool).environmentObject(artistsModel))
+            ),
+            NavigationItem(
+                title: "Albums",
+                subtitle: "Browse by album",
+                icon: "rectangle.stack",
+                color: .green,
+                destination: AnyView(Albums(server: $server, connectionPool: $connectionPool).environmentObject(albumsModel))
+            ),
+            NavigationItem(
+                title: "Genres",
+                subtitle: "Browse by genre",
+                icon: "guitars",
+                color: .orange,
+                destination: AnyView(Genres(server: $server, connectionPool: $connectionPool).environmentObject(genresModel))
+            ),
+            NavigationItem(
+                title: "Playlists",
+                subtitle: "Your playlists",
+                icon: "music.note.list",
+                color: .purple,
+                destination: AnyView(Playlists(server: $server, connectionPool: $connectionPool).environmentObject(playlistsModel))
+            )
+        ]
+    }
+    
+    // MARK: - Helper Methods
+    private func setupModels() {
+        if artistsModel.server != server {
+            artistsModel.artists.removeAll()
+            artistsModel.setServer(server: server)
+            artistsModel.setConnectionPool(connectionPool: connectionPool)
+        }
+        if albumsModel.server != server {
+            albumsModel.albums.removeAll()
+            albumsModel.setServer(server: server)
+            albumsModel.setConnectionPool(connectionPool: connectionPool)
+        }
+        if genresModel.server != server {
+            genresModel.genres.removeAll()
+            genresModel.setServer(server: server)
+            genresModel.setConnectionPool(connectionPool: connectionPool)
+        }
+        if playlistsModel.server != server {
+            playlistsModel.playlists.removeAll()
+            playlistsModel.setServer(server: server)
+            playlistsModel.setConnectionPool(connectionPool: connectionPool)
         }
     }
     
     private func showConnectionsSheet() {
         isShowingSheet = true
     }
+}
+
+// MARK: - Supporting Types
+private struct NavigationItem {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let color: Color
+    let destination: AnyView
 }

@@ -13,5 +13,6 @@ struct ResonateMPDApp: App {
         WindowGroup {
             ContentView()
         }
+        .modelContainer(for: MPDServer.self)
     }
 }

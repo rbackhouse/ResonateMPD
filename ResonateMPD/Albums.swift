@@ -10,56 +10,234 @@ import Foundation
 
 struct Albums: View {
     @Binding var server: MPDServer
+    @Binding var connectionPool: MPDConnectionPool
+    
     @EnvironmentObject var albumsModel: AlbumsModel
 
     @State private var searchQuery: String = ""
     @State var searchResults: [Album] = []
+    @FocusState private var isSearchFocused: Bool
 
     var isSearching: Bool {
         return !searchQuery.isEmpty
     }
 
     private func fetchSearchResults(for query: String) {
-        searchResults = albumsModel.albums.filter { album in
-            album.name.contains(query)
+        withAnimation(.easeInOut(duration: 0.3)) {
+            searchResults = albumsModel.albums.filter { album in
+                album.name.localizedCaseInsensitiveContains(query) ||
+                album.artist.localizedCaseInsensitiveContains(query)
+            }
         }
     }
 
     var body: some View {
         NavigationStack {
-            HStack {                
-                TextField("Search Albums", text: $searchQuery)
-                    .controlSize(.large)
-                    .onChange(of: searchQuery) {
-                        self.fetchSearchResults(for: searchQuery)
+            VStack(spacing: 0) {
+                // Enhanced Header
+                VStack(spacing: 16) {
+                    HStack {
+                        Image(systemName: "rectangle.stack")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)                        
+                        Text("Albums")
+                            .font(.largeTitle)
+                            .fontWeight(.bold)
+                            .foregroundStyle(.primary)
+                        
+                        Spacer()
+                        
+                        // Album count with styling
+                        Text("\(isSearching ? searchResults.count : albumsModel.albums.count)")
+                            .font(.title3)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(.regularMaterial)
+                            )
                     }
-                    .textFieldStyle(.roundedBorder)
-                    .padding([.leading])
-                    .modifier(ClearButton(text: $searchQuery))
-                Text("Total: \(albumsModel.albums.count)").padding([.trailing])
-            }
-            List {
-                if isSearching {
-                    ForEach(searchResults) { album in
-                        NavigationLink(destination: Songs(artist: Artist(id: UUID(), name: album.artist, tags: []), album: album, server: server)) {
-                            AlbumCell(album)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    HStack(spacing: 12) {
+                        HStack {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundColor(.secondary)
+                                .font(.system(size: 16, weight: .medium))
+                            
+                            TextField("Search albums...", text: $searchQuery)
+                                .focused($isSearchFocused)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 16))
+                                .onChange(of: searchQuery) {
+                                    fetchSearchResults(for: searchQuery)
+                                }
+                            
+                            if !searchQuery.isEmpty {
+                                Button(action: clearSearch) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundColor(.secondary)
+                                        .font(.system(size: 16, weight: .medium))
+                                }
+                                .buttonStyle(.plain)
+                                .transition(.opacity.combined(with: .scale))
+                            }
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Color(.systemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12)
+                                .stroke(isSearchFocused ? Color.accentColor : Color(.separator), lineWidth: 1)
+                        )
                     }
-                } else {
-                    ForEach(albumsModel.albums) { album in
-                        NavigationLink(destination: Songs(artist: Artist(id: UUID(), name: album.artist, tags: []), album: album, server: server)) {
-                            AlbumCell(album)
+                    .padding(.horizontal, 16)
+
+                    // Search Results Indicator
+                    if isSearching {
+                        HStack {
+                            Image(systemName: "magnifyingglass")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            
+                            Text("Found \(searchResults.count) albums")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            
+                            Spacer()
+                        }
+                        .padding(.horizontal, 20)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                }
+                .padding(.bottom, 12)
+                
+                // Enhanced List
+                List {
+                    if isSearching {
+                        ForEach(searchResults) { album in
+                            NavigationLink(destination: Songs(
+                                artist: Artist(id: UUID(), name: album.artist, tags: []),
+                                album: album,
+                                server: server,
+                                connectionPool: connectionPool
+                            )) {
+                                EnhancedAlbumCell(album: album, artwork: loadAlbumArt(album: album), searchQuery: searchQuery)
+                            }
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                        }
+                    } else {
+                        ForEach(albumsModel.albums) { album in
+                            NavigationLink(destination: Songs(
+                                artist: Artist(id: UUID(), name: album.artist, tags: []),
+                                album: album,
+                                server: server,
+                                connectionPool: connectionPool
+                            )) {
+                                EnhancedAlbumCell(album: album, artwork: loadAlbumArt(album: album))
+                            }
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
                         }
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
-            .listStyle(.plain)
         }
+        .onChange(of: isSearchFocused) { _, newValue in
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isSearchFocused = newValue
+            }
+        }
+        .refreshable {
+            await albumsModel.fetchAlbums()
+        }
+        .onAppear {
+            if albumsModel.albums.isEmpty {
+                Task {
+                    await albumsModel.fetchAlbums()
+                }
+            }
+        }
+    }
+    private func clearSearch() {
+        searchQuery = ""
+        searchResults = []
+        isSearchFocused = false
+    }
+}
+
+struct EnhancedAlbumCell: View {
+    let album: Album
+    let artwork: Image?
+    let searchQuery: String?
+    
+    init(album: Album, artwork: Image?, searchQuery: String? = nil) {
+        self.album = album
+        self.searchQuery = searchQuery
+        self.artwork = artwork
+    }
+    
+    var body: some View {
+        HStack(spacing: 16) {
+            // Album Artwork Placeholder
+            if let image = artwork {
+                VStack {
+                    Spacer()
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 75, height: 75)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    Spacer()
+                }
+            } else {
+                VStack {
+                    Spacer()
+                    Image("cd-large")
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 75, height: 75)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    Spacer()
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                // Album Name
+                Text(album.name)
+                    .font(.headline)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                
+                // Artist Name
+                Text(album.artist)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                
+            }
+            
+            Spacer()
+            
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(.regularMaterial)
+        )
     }
 }
 
 class AlbumsModel: ObservableObject, AlbumsListener {
     @Published var albums: [Album] = []
+    @Published var isLoading: Bool = false
 
     var server: MPDServer? = nil
     
@@ -67,18 +245,51 @@ class AlbumsModel: ObservableObject, AlbumsListener {
         self.server = server
     }
     
+    var connectionPool: MPDConnectionPool? = nil
+
+    func setConnectionPool(connectionPool: MPDConnectionPool) {
+        self.connectionPool = connectionPool
+    }
+    
     func fetchAlbums() async {
-        let client = GetAllAlbumsClient(host: self.server?.host ?? "127.0.0.1", port: self.server?.port ?? 6600)
+        print("fetching albums...")
+
+        /*
+        guard let server = server else {
+            await ErrorModel.shared.showError("MPD Server not set")
+            return
+        }
+        */
+        guard let connectionPool = connectionPool else {
+            await ErrorModel.shared.showError("MPD Connection Pool not set")
+            return
+        }
+
+        await MainActor.run {
+            self.isLoading = true
+        }
+        
+        //let client = GetAllAlbumsClient(
+        //    host: server.host,
+        //    port: server.port
+        //)
+        let client = GetAllAlbumsHandler(connectionPool: connectionPool)
         client.getAllAlbums(listener: self)
     }
     
     func onAlbumsReceived(_ albums: [Album]) {
         Task { @MainActor in
-            self.albums = albums
+            withAnimation(.easeInOut(duration: 0.3)) {
+                self.albums = albums
+                self.isLoading = false
+            }
         }
     }
     
     func onError(_ error: String) {
-        ErrorModel.shared.showError(error)
+        Task { @MainActor in
+            self.isLoading = false
+            ErrorModel.shared.showError(error)
+        }
     }
 }

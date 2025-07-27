@@ -23,6 +23,7 @@ struct MusicItemCell: View {
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: 75, height: 75)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
                         Spacer()
                     }
                 } else {
@@ -32,6 +33,7 @@ struct MusicItemCell: View {
                             .resizable()
                             .aspectRatio(contentMode: .fill)
                             .frame(width: 75, height: 75)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
                         Spacer()
                     }
                 }

@@ -40,8 +40,27 @@ class MPDConnection {
                 return channel.pipeline.addHandler(handler)
             }()
             }
+        print("MPD client connecting to \(host):\(port)")
         self.channel = try bootstrap.connect(host: self.host, port: self.port).wait()
-        //print("MPD client connected to \(channel.localAddress!)")
+        print("MPD client connected to \(host):\(port)")
+    }
+    
+    func connectAsync(delegate: MPDListener?) -> EventLoopFuture<Channel>  {
+        let bootstrap = ClientBootstrap(group: self.eventLoopGroup)
+            .channelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+            .channelInitializer { channel in {
+                let handler = MPDMsgHandler()
+                handler.delegate = delegate
+                return channel.pipeline.addHandler(handler)
+            }()
+            }
+        print("MPD client connecting to \(host):\(port)")
+        let f = bootstrap.connect(host: self.host, port: self.port)
+        f.whenSuccess { [weak self] c in
+            self!.channel = c
+            print("MPD client connected to \(self!.host):\(self!.port)")
+        }
+        return f
     }
     
     func writeMessage(_ message: String) throws {
@@ -52,6 +71,7 @@ class MPDConnection {
     }
     
     func disconnect() throws {
+        print("MPD client disconnecting from \(host):\(port)")
         let _ = self.channel.close()
     }
 }
@@ -70,6 +90,7 @@ final class MPDMsgHandler: ChannelInboundHandler {
     }
     
     func findBinary() {
+        let length = self.buffer.count
     }
     
     func findError() -> Bool {

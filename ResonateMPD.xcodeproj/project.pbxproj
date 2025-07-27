@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F67E77392E23D09A0045DF8C /* Collections in Frameworks */ = {isa = PBXBuildFile; productRef = F67E77382E23D09A0045DF8C /* Collections */; };
+		F67E773C2E23D2590045DF8C /* Logging in Frameworks */ = {isa = PBXBuildFile; productRef = F67E773B2E23D2590045DF8C /* Logging */; };
 		F6C5CC402DB571200077ECF8 /* NIO in Frameworks */ = {isa = PBXBuildFile; productRef = F6C5CC3F2DB571200077ECF8 /* NIO */; };
 		F6C5CC422DB571200077ECF8 /* NIOConcurrencyHelpers in Frameworks */ = {isa = PBXBuildFile; productRef = F6C5CC412DB571200077ECF8 /* NIOConcurrencyHelpers */; };
 		F6C5CC442DB571200077ECF8 /* NIOCore in Frameworks */ = {isa = PBXBuildFile; productRef = F6C5CC432DB571200077ECF8 /* NIOCore */; };
@@ -43,8 +45,10 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F67E773C2E23D2590045DF8C /* Logging in Frameworks */,
 				F6C5CC442DB571200077ECF8 /* NIOCore in Frameworks */,
 				F6C5CC462DB571200077ECF8 /* NIOPosix in Frameworks */,
+				F67E77392E23D09A0045DF8C /* Collections in Frameworks */,
 				F6C5CC402DB571200077ECF8 /* NIO in Frameworks */,
 				F6C5CC422DB571200077ECF8 /* NIOConcurrencyHelpers in Frameworks */,
 			);
@@ -53,10 +57,18 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		F67E77372E23D09A0045DF8C /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		F6C5CC232DB570680077ECF8 = {
 			isa = PBXGroup;
 			children = (
 				F6C5CC2E2DB570680077ECF8 /* ResonateMPD */,
+				F67E77372E23D09A0045DF8C /* Frameworks */,
 				F6C5CC2D2DB570680077ECF8 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -93,6 +105,8 @@
 				F6C5CC412DB571200077ECF8 /* NIOConcurrencyHelpers */,
 				F6C5CC432DB571200077ECF8 /* NIOCore */,
 				F6C5CC452DB571200077ECF8 /* NIOPosix */,
+				F67E77382E23D09A0045DF8C /* Collections */,
+				F67E773B2E23D2590045DF8C /* Logging */,
 			);
 			productName = ResonateMPD;
 			productReference = F6C5CC2C2DB570680077ECF8 /* ResonateMPD.app */;
@@ -124,6 +138,8 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				F6C5CC3E2DB571200077ECF8 /* XCRemoteSwiftPackageReference "swift-nio" */,
+				F67E77362E23CAB40045DF8C /* XCRemoteSwiftPackageReference "swift-collections" */,
+				F67E773A2E23D2590045DF8C /* XCRemoteSwiftPackageReference "swift-log" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = F6C5CC2D2DB570680077ECF8 /* Products */;
@@ -367,6 +383,22 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		F67E77362E23CAB40045DF8C /* XCRemoteSwiftPackageReference "swift-collections" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-collections.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.2.0;
+			};
+		};
+		F67E773A2E23D2590045DF8C /* XCRemoteSwiftPackageReference "swift-log" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/apple/swift-log.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.6.3;
+			};
+		};
 		F6C5CC3E2DB571200077ECF8 /* XCRemoteSwiftPackageReference "swift-nio" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/apple/swift-nio.git";
@@ -378,6 +410,16 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		F67E77382E23D09A0045DF8C /* Collections */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F67E77362E23CAB40045DF8C /* XCRemoteSwiftPackageReference "swift-collections" */;
+			productName = Collections;
+		};
+		F67E773B2E23D2590045DF8C /* Logging */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F67E773A2E23D2590045DF8C /* XCRemoteSwiftPackageReference "swift-log" */;
+			productName = Logging;
+		};
 		F6C5CC3F2DB571200077ECF8 /* NIO */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = F6C5CC3E2DB571200077ECF8 /* XCRemoteSwiftPackageReference "swift-nio" */;

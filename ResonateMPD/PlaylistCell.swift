@@ -6,7 +6,7 @@
 //
 
 import SwiftUI
-
+/*
 struct PlaylistCell: View {
     init(_ playlist: Playlist) {
         self.playlist = playlist
@@ -31,3 +31,4 @@ struct PlaylistCell: View {
         }
     }
 }
+*/

@@ -31,7 +31,7 @@ class BonjourService : ObservableObject {
                             let split = service.0.components(separatedBy: ".")
                             var name = split[0]
                             name = name.replacingOccurrences(of: "\\032", with: " ")
-                            let server = MPDServer(id: UUID(), name: name, host: service.1, port: service.2)
+                            let server = MPDServer(name: name, host: service.1, port: service.2, password: nil)
                             self.servers.append(server)
                         case .failure(let error):
                             print("did not resolve, error: \(error)")

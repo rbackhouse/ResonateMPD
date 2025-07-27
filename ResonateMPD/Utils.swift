@@ -139,3 +139,13 @@ func encodeURIComponent(_ string: String) -> String? {
 func decodeURIComponent(_ string: String) -> String? {
     return string.removingPercentEncoding
 }
+
+func cleanse(_ string: String) -> String {
+    do {
+        let rg = try Regex("\"")
+        let cleansed = string.replacing(rg, with: "\\\"");
+        return cleansed
+    } catch {
+    }
+    return string
+}

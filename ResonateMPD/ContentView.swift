@@ -29,31 +29,38 @@ struct ClearButton: ViewModifier
 }
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var errorModel = ErrorModel.shared
     @State var isShowingSheet = false
     @State var server = MPDServer(
-        id: UUID(),
         name: "",
         host: "",
-        port: 6600
+        port: 6600,
+        password: nil
     )
+    @State var connectionPool = MPDConnectionPool(server: MPDServer(
+        name: "",
+        host: "",
+        port: 6600,
+        password: nil
+    ))
 
     var body: some View {
         TabView {
             Tab("Play", systemImage: "music.quarternote.3") {
-                Playing(server: $server, isShowingSheet: $isShowingSheet)
+                Playing(server: $server, connectionPool: $connectionPool, isShowingSheet: $isShowingSheet)
             }
             Tab("Browse", systemImage: "list.bullet") {
-                Browse(server: self.$server, isShowingSheet: $isShowingSheet)
+                Browse(server: self.$server, connectionPool: $connectionPool, isShowingSheet: $isShowingSheet)
             }
             Tab("Search", systemImage: "magnifyingglass") {
-                Search(server: self.$server, isShowingSheet: $isShowingSheet)
+                Search(server: self.$server, connectionPool: $connectionPool, isShowingSheet: $isShowingSheet)
             }
             Tab("Files", systemImage: "folder") {
-                Files(server: self.$server, isShowingSheet: $isShowingSheet, uri: "")
+                Files(server: self.$server, connectionPool: $connectionPool, isShowingSheet: $isShowingSheet, uri: "")
             }
             Tab("Setting", systemImage: "gearshape") {
-                Settings(server: self.$server, isShowingSheet: $isShowingSheet)
+                Settings(server: self.$server, connectionPool: $connectionPool, isShowingSheet: $isShowingSheet)
             }
         }
         .alert(
@@ -66,10 +73,27 @@ struct ContentView: View {
         }
         .sheet(isPresented: $isShowingSheet) {
         } content: {
-            Connections(server: self.$server)
+            Connections(server: self.$server, connectionPool: $connectionPool)
         }
         .onAppear {
             isShowingSheet = true
+        }
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            if newPhase == .background {
+                if server.host != "" {
+                    connectionPool.close()
+                }
+            } else if newPhase == .active {
+                if server.host != "" {
+                    server = MPDServer(
+                        name: server.name,
+                        host: server.host,
+                        port: server.port,
+                        password: server.password
+                    )
+                    connectionPool = MPDConnectionPool(server: server)
+                }
+            }
         }
     }
     
@@ -78,7 +102,7 @@ struct ContentView: View {
     }
 }
 
-class ErrorModel : ObservableObject {
+@MainActor class ErrorModel : ObservableObject {
     @Published var showingError = false
     @Published var errorMessage = ""
 

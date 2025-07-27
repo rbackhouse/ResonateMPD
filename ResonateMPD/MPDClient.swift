@@ -7,6 +7,7 @@
 
 import Foundation
 import MusicKit
+import SwiftData
 
 struct Prefixes {
     static let ARTIST_PREFIX = "Artist: "
@@ -47,11 +48,21 @@ struct Prefixes {
     static let ELAPSED_PREFIX = "elapsed: "
 }
 
-struct MPDServer : Identifiable, Equatable {
-    var id: UUID
+@Model
+public class MPDServer : Identifiable, Equatable {
+    public var id: UUID
     var name: String
     var host: String
     var port: Int
+    var password: String?
+    
+    init(name: String, host: String, port: Int, password: String?) {
+        id = UUID()
+        self.name = name
+        self.host = host
+        self.port = port
+        self.password = password
+    }
 }
 
 struct Artist : Identifiable {
@@ -67,7 +78,7 @@ struct Album : Identifiable {
     var artist: String
 }
 
-struct Song : Identifiable {
+struct Song : Identifiable, Equatable {
     var id: UUID
     var title: String
     var track: Int
@@ -195,7 +206,7 @@ class MPDClient: MPDListener {
     
     func onTimeout() {}
 }
-
+/*
 class GetAllArtistsClient: MPDClient {
     var listener: ArtistsListener?
     var mpdConnection: MPDConnection?
@@ -393,7 +404,9 @@ class GetAlbumsForArtistClient: MPDClient {
     
     override func onInit() {
         do {
-            try self.mpdConnection?.writeMessage("list album artist \"\(self.artist?.name ?? "")\"\n")
+            var artistName = self.artist?.name ?? ""
+            artistName = cleanse(artistName)
+            try self.mpdConnection?.writeMessage("list album artist \"\(artistName)\"\n")
         } catch {
             print(error)
         }
@@ -461,7 +474,11 @@ class GetSongsForAlbum: MPDClient {
     
     override func onInit() {
         do {
-            try self.mpdConnection?.writeMessage("find album \"\(self.album?.name ?? "")\" artist \"\(self.artist?.name ?? "")\" \n")
+            var albumName = self.album?.name ?? ""
+            var artistName = self.artist?.name ?? ""
+            albumName = cleanse(albumName)
+            artistName = cleanse(artistName)
+            try self.mpdConnection?.writeMessage("find album \"\(albumName)\" artist \"\(artistName)\" \n")
         } catch {
             print(error)
         }
@@ -692,13 +709,18 @@ class GetStatus: MPDClient {
             }
         }
         self.listener?.onStatus(status)
+        do {
+            try self.mpdConnection?.disconnect()
+        } catch {
+            print(error)
+        }
     }
     
     override func onError(err: String) {
         self.listener?.onError(err)
     }
 }
-
+*/
 enum MPDCommand {
     case play
     case playid
@@ -709,7 +731,7 @@ enum MPDCommand {
     case setVolume
     case clear
 }
-
+/*
 class RunCommand: MPDClient {
     var mpdConnection: MPDConnection?
     var songId: Int?
@@ -809,6 +831,11 @@ class RunCommand: MPDClient {
 
         for _ in lines {
         }
+        do {
+            try self.mpdConnection?.disconnect()
+        } catch {
+            print(error)
+        }
     }
     
     override func onError(err: String) {
@@ -849,8 +876,15 @@ class AddSongsToQueue: MPDClient {
     override func onResponse(data: String) {
         let lines = data.split(whereSeparator: \.isNewline)
 
-        for _ in lines {
+        for _ in lines {}
+        do {
+            try self.mpdConnection?.disconnect()
+        } catch {
+            print(error)
         }
+    }
+    
+    override func onError(err: String) {
     }
 }
 
@@ -881,7 +915,6 @@ class AddSongsToPlaylist: MPDClient {
                     }
                 }
                 command += "command_list_end\n"
-                print(command)
                 try self.mpdConnection?.writeMessage(command)
             } catch {
                 print(error)
@@ -892,11 +925,18 @@ class AddSongsToPlaylist: MPDClient {
     override func onResponse(data: String) {
         let lines = data.split(whereSeparator: \.isNewline)
 
-        for _ in lines {
+        for _ in lines {}
+        
+        do {
+            try self.mpdConnection?.disconnect()
+        } catch {
+            print(error)
         }
     }
+    
+    override func onError(err: String) {
+    }
 }
-
 
 class SearchDB: MPDClient {
     var listener: SearchListener?
@@ -965,6 +1005,11 @@ class SearchDB: MPDClient {
             }
         }
         listener?.onResult(songs)
+        do {
+            try self.mpdConnection?.disconnect()
+        } catch {
+            print(error)
+        }
     }
     
     override func onError(err: String) {
@@ -1009,7 +1054,6 @@ class ListFiles: MPDClient {
         var file = File(id: UUID(), file: "", b64file: "", artist: "", album: "", title: "")
 
         for line in lines {
-            print(line)
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
                 file.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
@@ -1035,20 +1079,25 @@ class ListFiles: MPDClient {
             }
         }
         self.listener?.onFiles(files: files, dirs: dirs)
+        do {
+            try self.mpdConnection?.disconnect()
+        } catch {
+            print(error)
+        }
     }
     
     override func onError(err: String) {
         self.listener?.onError(err)
     }
 }
-
+*/
 enum PLCommand {
     case delete
     case move
     case remove
     case play
 }
-
+/*
 class PlaylistCommand: MPDClient {
     var mpdConnection: MPDConnection?
     var name: String?
@@ -1109,7 +1158,6 @@ class PlaylistCommand: MPDClient {
                 //command += "play\n"
                 //command += "command_list_end\n"
             }
-            print(command)
             try self.mpdConnection?.writeMessage(command)
         } catch {
             print(error)
@@ -1119,7 +1167,11 @@ class PlaylistCommand: MPDClient {
     override func onResponse(data: String) {
         let lines = data.split(whereSeparator: \.isNewline)
 
-        for _ in lines {
+        for _ in lines {}
+        do {
+            try self.mpdConnection?.disconnect()
+        } catch {
+            print(error)
         }
     }
 }
@@ -1174,8 +1226,12 @@ class GetAllGenres: MPDClient {
                 currentAlbum = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
             }
         }
-        print(genres)
         self.listener?.onGenres(genres: genres)
+        do {
+            try self.mpdConnection?.disconnect()
+        } catch {
+            print(error)
+        }
     }
     
     override func onError(err: String) {
@@ -1201,8 +1257,9 @@ class GetSongsForGenre: MPDClient {
     
     override func onInit() {
         do {
-            print(self.genre!)
-            try self.mpdConnection?.writeMessage("find genre \"\(self.genre?.name ?? "")\"\n")
+            var genreName = self.genre?.name ?? ""
+            genreName = cleanse(genreName)
+            try self.mpdConnection?.writeMessage("find genre \"\(genreName)\"\n")
         } catch {
             print(error)
         }
@@ -1254,4 +1311,4 @@ class GetSongsForGenre: MPDClient {
         self.listener?.onError(err)
     }
 }
-
+*/

@@ -9,228 +9,471 @@ import SwiftUI
 
 struct Playing: View {
     @Binding var server: MPDServer
+    @Binding var connectionPool: MPDConnectionPool
+
     @Binding var isShowingSheet: Bool
     @StateObject private var queueModel = QueueModel()
     @StateObject private var statusModel = StatusModel()
-    @State var sliderValue : Float = 0.0
-    @State var isShowingQueue: Bool = false
-
-    private let playButtonTitle: LocalizedStringKey = "Play"
-    private let pauseButtonTitle: LocalizedStringKey = "Pause"
-    
-    let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @State private var sliderValue: Float = 0.0
+    @State private var isShowingQueue = false
+    @State private var timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        VStack(alignment: .center, spacing: 20) {
-            HStack(alignment: .top) {
-                Text((isShowingQueue ? "Queue" : "Play"))
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
-                    .padding(.leading)
-                Spacer()
-                Button(action: toggleShowQueue) {
-                    HStack {
-                        Image(systemName: (isShowingQueue ? "music.quarternote.3":"list.bullet"))
-                            .padding(.bottom, 5)
-                            .padding(.top, 5)
-                    }
-                    .frame(maxWidth: 35)
-                }
-                .buttonStyle(.borderedProminent)
-                .padding(.trailing)
-                Button(action: showConnectionsSheet) {
-                    HStack {
-                        Image(systemName: "app.connected.to.app.below.fill")
-                            .padding(.bottom, 2)
-                            .padding(.top, 2)
-                    }
-                    .frame(maxWidth: 35)
-                }
-                .buttonStyle(.borderedProminent)
-                .padding(.trailing)
-            }
-            .padding(.leading)
-            if isShowingQueue {
-                queue
-            } else {
-                song
-            }
+        VStack(spacing: 0) {
+            headerSection
+            
+            contentSection
+                .frame(maxHeight: 400)
+            
             Spacer()
+            
+            progressSection
+
+            controlsSection
+            
+            Spacer()
+        }
+        .onAppear {
+            print("Appearing")
+            self.startTimer()
+            loadInitialData()
+        }
+        .onDisappear {
+            print("Disappearing")
+            self.stopTimer()
+        }
+        .onChange(of: server) {
+            handleServerChange()
+        }
+        .onReceive(timer) {
+            _ in updateStatus()
+        }
+    }
+    
+    func stopTimer() {
+        self.timer.upstream.connect().cancel()
+    }
+    
+    func startTimer() {
+        self.timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    }
+}
+
+// MARK: - View Components
+private extension Playing {
+    var headerSection: some View {
+        ZStack {
+            // Gradient background
+            LinearGradient(
+                gradient: Gradient(colors: [
+                    Color.blue.opacity(0.8),
+                    Color.purple.opacity(0.6),
+                    Color.clear
+                ]),
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .frame(height: 100)
+            
+            // Header content
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(isShowingQueue ? "Queue" : "Play")
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                    
+                    if !server.host.isEmpty {
+                        Text("Connected to \(server.host):\(server.port)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                
+                Spacer()
+                
+                HStack(spacing: 12) {
+                    flipButton
+                    connectionButton
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+        }
+        .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 4)
+    }
+    
+    // MARK: - Connection Button
+    var connectionButton: some View {
+        Button(action: showConnectionsSheet) {
+            Image(systemName: "app.connected.to.app.below.fill")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 44, height: 44)
+                .background(
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.blue, .purple],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
+                )
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(1.0)
+        .animation(.easeInOut(duration: 0.1), value: false)
+    }
+
+    // MARK: - Flip Button
+    var flipButton: some View {
+        Button(action: toggleShowQueue) {
+            Image(systemName: isShowingQueue ? "music.quarternote.3" : "list.bullet")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 44, height: 44)
+                .background(
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.blue, .purple],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
+                )
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(1.0)
+        .animation(.easeInOut(duration: 0.1), value: false)
+    }
+
+    var contentSection: some View {
+        Group {
+            if isShowingQueue {
+                queueView
+            } else {
+                nowPlayingView
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: isShowingQueue)
+    }
+    
+    var queueView: some View {
+        List(queueModel.songs, id: \.id) { song in
+            QueueRowView(song: song)
+        }
+        .listStyle(.plain)
+    }
+    
+    var nowPlayingView: some View {
+        VStack(spacing: 16) {
+            AlbumArtView(
+                album: Album(
+                    id: UUID(),
+                    name: statusModel.status?.album ?? "",
+                    artist: statusModel.status?.artist ?? ""
+                )
+            )
+            
+            SongInfoView(status: statusModel.status)
+        }
+    }
+    
+    var progressSection: some View {
+        VStack(spacing: 8) {
             Slider(
                 value: $sliderValue,
                 in: 0...(statusModel.status?.duration ?? 0)
             ) {
+                // Action when editing ends
             } minimumValueLabel: {
                 Text(convertTime(statusModel.status?.elapsed ?? 0))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
             } maximumValueLabel: {
                 Text(convertTime(statusModel.status?.duration ?? 0))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
             }
-            HStack {
-                Button(action: runPrevious) {
-                    HStack {
-                        Image(systemName: "backward.fill")
-                            .padding(.bottom, 5)
-                            .padding(.top, 5)
-                    }
-                    .frame(maxWidth: 200)
-                }
-                .buttonStyle(.borderedProminent)
-                .animation(.easeInOut(duration: 0.1), value: true)
-                .frame(maxWidth: .infinity)
-                Button(action: runStop) {
-                    HStack {
-                        Image(systemName: "stop.fill")
-                            .padding(.bottom, 5)
-                            .padding(.top, 5)
-                    }
-                    .frame(maxWidth: 200)
-                }
-                .buttonStyle(.borderedProminent)
-                .animation(.easeInOut(duration: 0.1), value: true)
-                .frame(maxWidth: .infinity)
-                Button(action: runPlayPause) {
-                    HStack {
-                        Image(systemName: (statusModel.status?.state == "play" ? "pause.fill" : "play.fill"))
-                            .padding(.bottom, 5)
-                            .padding(.top, 5)
-                    }
-                    .frame(maxWidth: 200)
-                }
-                .buttonStyle(.borderedProminent)
-                .animation(.easeInOut(duration: 0.1), value: statusModel.status?.state == "play")
-                .frame(maxWidth: .infinity)
-                Button(action: runNext) {
-                    HStack {
-                        Image(systemName: "forward.fill")
-                            .padding(.bottom, 5)
-                            .padding(.top, 5)
-                    }
-                    .frame(maxWidth: 200)
-                }
-                .buttonStyle(.borderedProminent)
-                .animation(.easeInOut(duration: 0.1), value: true)
-                .frame(maxWidth: .infinity)
-                Menu() {
-                    Button {
-                    } label: {
-                        Label("Random Playlist", systemImage: "shuffle")
-                    }
-                    Button {
-                        let client = RunCommand(host: self.server.host, port: self.server.port)
-                        client.clear(listener: RunCommandError())
-                        Task {
-                            await queueModel.fetchQueue(playlistname: nil)
-                        }
-                    } label: {
-                        Label("Clear Queue", systemImage: "clear")
-                    }
-                } label: {
-                    HStack {
-                        Image(systemName: "ellipsis")
-                            .padding(.bottom, 10)
-                            .padding(.top, 10)
-                            .frame(width: 15, height: 15)
-                    }
-                    .frame(maxWidth: 200)
-                }
-                .buttonStyle(.borderedProminent)
-                .animation(.easeInOut(duration: 0.1), value: true)
-                .frame(maxWidth: .infinity)
-            }
-            .padding(.trailing)
+        }
+        .padding(.horizontal)
+    }
+    
+    var controlsSection: some View {
+        HStack(spacing: 12) {
+            Spacer()
+            ControlButton(icon: "backward.fill", action: runPrevious)
+            ControlButton(icon: "stop.fill", action: runStop)
+            PlayPauseButton(isPlaying: statusModel.status?.state == "play", action: runPlayPause)
+            ControlButton(icon: "forward.fill", action: runNext)
+            MoreMenu(server: server, connectionPool: connectionPool, queueModel: queueModel)
             Spacer()
         }
-        .onChange(of: server) {
-            print(">>> Playing Server changed")
-            queueModel.setServer(server: server)
-            Task {
-                await queueModel.fetchQueue(playlistname: nil)
-            }
-            statusModel.setServer(server: server)
-        }
-        .onReceive(timer) { timer in
-            //print(">>> Playing timer tick")
-            Task {
-                await statusModel.getStatus()
-                sliderValue = statusModel.status?.elapsed ?? 0
-            }
-        }
-        .onAppear() {
-            print(">>> Playing onAppear")
-            Task {
-                await queueModel.fetchQueue(playlistname: nil)
-            }
-        }
+        .padding(.horizontal)
     }
+}
+
+// MARK: - Supporting Views
+private struct HeaderButton: View {
+    let icon: String
+    let action: () -> Void
     
-    private var queue: some View {
-        List {
-            ForEach(queueModel.songs, id: \.id) { song in
-                HStack {
-                    VStack {
-                        Spacer()
-                        loadAlbumArtForSong(song: song)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 50, height: 50)
-                        Spacer()
-                    }
-                    VStack(alignment: .leading) {
-                        Text(song.title).font(.headline)
-                        Text("by \(song.artist)").font(.subheadline)
-                    }
-                    Spacer()
-                    Button {
-                        
-                    } label: {
-                        Label("", systemImage: "ellipsis")
-                    }
-                    .buttonStyle(BorderlessButtonStyle())
-                }
-            }
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .frame(width: 20, height: 20)
+                .padding(8)
         }
-        .frame(maxHeight: 400)
+        .buttonStyle(.borderedProminent)
     }
+}
+
+private struct QueueRowView: View {
+    let song: Song
     
-    private var song: some View {
-        VStack(alignment: .center) {
-            loadAlbumArt(album: Album(id: UUID(), name: statusModel.status?.album ?? "", artist: statusModel.status?.artist ?? ""))?
+    var body: some View {
+        HStack(spacing: 12) {
+            loadAlbumArtForSong(song: song)
                 .resizable()
                 .aspectRatio(contentMode: .fill)
-                .frame(width: 320, height: 320)
-            Text(statusModel.status?.currentSong.name ?? "")
-                .font(.title2)
-            Text(statusModel.status?.artist ?? "")
-                .font(.title3)
-            Text(statusModel.status?.album ?? "")
-                .font(.title3)
-            Text(statusModel.status?.audio ?? "")
-                .font(.title3)
+                .frame(width: 50, height: 50)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            
+            VStack(alignment: .leading, spacing: 4) {
+                Text(song.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                
+                Text("by \(song.artist)")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            
+            Spacer()
+            
+            Button {
+                // Handle song options
+            } label: {
+                Image(systemName: "ellipsis")
+                    .foregroundColor(.secondary)
+            }
+            .buttonStyle(.borderless)
         }
-        .frame(maxHeight: 400)
+        .padding(.vertical, 4)
+    }
+}
+
+private struct AlbumArtView: View {
+    let album: Album
+    
+    var body: some View {
+        Group {
+            if let albumArt = loadAlbumArt(album: album) {
+                albumArt
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Rectangle()
+                    .fill(Color.gray.opacity(0.3))
+            }
+        }
+        .frame(width: 280, height: 280)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .shadow(radius: 8)
+    }
+}
+
+private struct SongInfoView: View {
+    let status: Status?
+    
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(status?.currentSong.name ?? "No song playing")
+                .font(.title2)
+                .fontWeight(.semibold)
+                .multilineTextAlignment(.center)
+            
+            Text(status?.artist ?? "Unknown Artist")
+                .font(.title3)
+                .foregroundColor(.secondary)
+            
+            Text(status?.album ?? "Unknown Album")
+                .font(.title3)
+                .foregroundColor(.secondary)
+            
+            if let audio = status?.audio, !audio.isEmpty {
+                Text(audio)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+        }
+        .padding(.horizontal)
+    }
+}
+
+private struct ControlButton: View {
+    let icon: String
+    let action: () -> Void
+    
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 40, height: 40)
+                .background(
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.blue, .purple],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
+                )
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(1.0)
+        .animation(.easeInOut(duration: 0.1), value: false)
+    }
+}
+
+private struct PlayPauseButton: View {
+    let isPlaying: Bool
+    let action: () -> Void
+    
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 50, height: 50)
+                .background(
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.blue, .purple],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
+                )
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(1.0)
+        .animation(.easeInOut(duration: 0.1), value: isPlaying)
+    }
+}
+
+private struct MoreMenu: View {
+    let server: MPDServer
+    let connectionPool: MPDConnectionPool
+    let queueModel: QueueModel
+    
+    var body: some View {
+        Menu {
+            Button {
+                // Handle random playlist
+            } label: {
+                Label("Random Playlist", systemImage: "shuffle")
+            }
+            
+            Button {
+                clearQueue()
+            } label: {
+                Label("Clear Queue", systemImage: "clear")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.title2)
+                .frame(width: 40, height: 40)
+                .foregroundColor(.white)
+                .background(
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.blue, .purple],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
+                )
+        }
     }
     
-    private  func toggleShowQueue() {
-        isShowingQueue.toggle()
+    private func clearQueue() {
+        //let client = RunCommand(host: server.host, port: server.port)
+        let client = RunCommandHandler(connectionPool: connectionPool)
+        client.clear(listener: RunCommandError())
+        Task {
+            await queueModel.fetchQueue(playlistname: nil)
+        }
+    }
+}
+
+// MARK: - Actions
+private extension Playing {
+    func loadInitialData() {
+        if server.host.isEmpty { return }
+        Task {
+            await queueModel.fetchQueue(playlistname: nil)
+        }
     }
     
-    private func runStop() {
-        let client = RunCommand(host: self.server.host, port: self.server.port)
+    func handleServerChange() {
+        queueModel.setServer(server: server)
+        queueModel.setConnectionPool(connectionPool: connectionPool)
+        statusModel.setServer(server: server)
+        statusModel.setConnectionPool(connectionPool: connectionPool)
+        Task {
+            await queueModel.fetchQueue(playlistname: nil)
+            await statusModel.getStatus()
+        }
+    }
+    
+    func updateStatus() {
+        if server.host.isEmpty { return }
+        Task {
+            await statusModel.getStatus()
+            sliderValue = statusModel.status?.elapsed ?? 0
+        }
+    }
+    
+    func toggleShowQueue() {
+        withAnimation(.easeInOut(duration: 0.3)) {
+            isShowingQueue.toggle()
+        }
+    }
+    
+    func runStop() {
+        //let client = RunCommand(host: server.host, port: server.port)
+        let client = RunCommandHandler(connectionPool: connectionPool)
         client.stop(listener: RunCommandError())
     }
     
-    private func runPrevious() {
-        let client = RunCommand(host: self.server.host, port: self.server.port)
+    func runPrevious() {
+        //let client = RunCommand(host: server.host, port: server.port)
+        let client = RunCommandHandler(connectionPool: connectionPool)
         client.previous(listener: RunCommandError())
     }
     
-    private func runNext() {
-        let client = RunCommand(host: self.server.host, port: self.server.port)
+    func runNext() {
+        //let client = RunCommand(host: server.host, port: server.port)
+        let client = RunCommandHandler(connectionPool: connectionPool)
         client.next(listener: RunCommandError())
     }
     
-    private func runPlayPause() {
-        let client = RunCommand(host: self.server.host, port: self.server.port)
+    func runPlayPause() {
+        //let client = RunCommand(host: server.host, port: server.port)
+        let client = RunCommandHandler(connectionPool: connectionPool)
+
         if statusModel.status?.state == "play" {
             client.pause(listener: RunCommandError())
         } else {
@@ -238,21 +481,39 @@ struct Playing: View {
         }
     }
     
-    private func showConnectionsSheet() {
+    func showConnectionsSheet() {
         isShowingSheet = true
     }
 }
 
+// MARK: - Models
 class QueueModel: ObservableObject, QueueListener {
     @Published var songs: [Song] = []
-    var server: MPDServer? = nil
+    private var server: MPDServer?
     
     func setServer(server: MPDServer) {
         self.server = server
     }
     
+    var connectionPool: MPDConnectionPool? = nil
+
+    func setConnectionPool(connectionPool: MPDConnectionPool) {
+        self.connectionPool = connectionPool
+    }
+    
     func fetchQueue(playlistname: String?) async {
-        let client = GetQueue(host: self.server?.host ?? "127.0.0.1", port: self.server?.port ?? 6600)
+        /*
+        guard let server = server else {
+            await ErrorModel.shared.showError("MPD Server not set")
+            return
+        }
+         */
+        guard let connectionPool = connectionPool else {
+            await ErrorModel.shared.showError("MPD Connection Pool not set")
+            return
+        }
+        //let client = GetQueue(host: server.host, port: server.port)
+        let client = GetQueueHandler(connectionPool: connectionPool)
         client.getQueue(listener: self, playlistname: playlistname)
     }
 
@@ -263,22 +524,42 @@ class QueueModel: ObservableObject, QueueListener {
     }
     
     func onError(_ error: String) {
-        ErrorModel.shared.showError(error)
+        Task { @MainActor in
+            ErrorModel.shared.showError(error)
+        }
     }
 }
 
 class StatusModel: ObservableObject, StatusListener {
-    @Published var status: Status? = nil
-    
-    var server: MPDServer? = nil
+    @Published var status: Status?
+    private var server: MPDServer?
     
     func setServer(server: MPDServer) {
         self.server = server
     }
     
+    var connectionPool: MPDConnectionPool? = nil
+
+    func setConnectionPool(connectionPool: MPDConnectionPool) {
+        self.connectionPool = connectionPool
+    }
+    
     func getStatus() async {
-        let client = GetStatus(host: self.server?.host ?? "127.0.0.1", port: self.server?.port ?? 6600)
-            client.getStatus(listener: self)
+        /*
+        guard let server = server else {
+            //await ErrorModel.shared.showError("MPD Server not set")
+            return
+        }
+         */
+        guard let connectionPool = connectionPool else {
+            //await ErrorModel.shared.showError("MPD Connection Pool not set")
+            return
+        }
+
+        //let client = GetStatus(host: server.host, port: server.port)
+        let client = GetStatusHandler(connectionPool: connectionPool)
+        print("Getting status")
+        client.getStatus(listener: self)
     }
 
     func onStatus(_ status: Status) {
@@ -288,12 +569,16 @@ class StatusModel: ObservableObject, StatusListener {
     }
     
     func onError(_ error: String) {
-        ErrorModel.shared.showError(error)
+        Task { @MainActor in
+            ErrorModel.shared.showError(error)
+        }
     }
 }
 
 class RunCommandError: ErrorListener {
     func onError(_ error: String) {
-        ErrorModel.shared.showError(error)
+        Task { @MainActor in
+            ErrorModel.shared.showError(error)
+        }
     }
 }

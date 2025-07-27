@@ -10,81 +10,291 @@ import SwiftUI
 struct Search: View {
     @StateObject var model = SearchModel()
     @Binding var server: MPDServer
-    @State private var searchText: String = ""
+    @Binding var connectionPool: MPDConnectionPool
+
     @Binding var isShowingSheet: Bool
-    @Environment(\.isSearching) var isSearching
+    @State private var searchText: String = ""
+    @State private var showingResults = false
 
     var body: some View {
-        HStack(alignment: .top) {
-            Text("Search")
-                .font(.largeTitle)
-                .fontWeight(.bold)
-                .padding(.leading)
-            Spacer()
-            Button(action: showConnectionsSheet) {
-                HStack {
-                    Image(systemName: "app.connected.to.app.below.fill")
-                        .padding(.bottom, 2)
-                        .padding(.top, 2)
-                }
-                .frame(maxWidth: 35)
-            }
-            .buttonStyle(.borderedProminent)
-            .padding(.trailing)
-        }
-        .padding(.leading)
-        NavigationStack {
-            List {
-                Section(header: Text("Artists")) {
-                    ForEach(model.artists, id: \.id) { artist in
-                        NavigationLink(destination: ArtistAlbums(artist, server: server)) {
-                            ArtistCell(artist)
-                        }
-                    }
-                }
-                .onChange(of: isSearching) {
-                    print("Searching: \(isSearching)")
-                    if !isSearching {
-                        model.clear()
-                    }
-                }
-                Section(header: Text("Albums")) {
-                    ForEach(model.albums, id: \.id) { album in
-                        NavigationLink(destination: Songs(artist: Artist(id: UUID(), name: album.artist, tags: []), album: album, server: server)) {
-                            AlbumCell(album)
-                        }
-                    }
-                }
-                Section(header: Text("Songs")) {
-                    ForEach(model.songs, id: \.id) { song in
-                        SongSearchCell(song)
-                        .contextMenu {
-                            Button {
-                                let client = AddSongsToQueue(host: self.server.host, port: self.server.port)
-                                client.addSongs(songs: [song])
-
-                            } label: {
-                                Label("Add to Queue", systemImage: "checklist.checked")
-                            }
-                            Button {
-                            } label: {
-                                Label("Add to Playlist", systemImage: "music.note.list")
-                            }
-                        }
-                    }
-                }
-            }
-            .searchable(text: $searchText, prompt: "Search Library")
+        SubSearch(server: $server, connectionPool: $connectionPool, searchText: $searchText, isShowingSheet: $isShowingSheet, showingResults: $showingResults, selectedSongs: []).environmentObject(model)
+            .searchable(text: $searchText, prompt: "Search your music library...")
             .onSubmit(of: .search) {
-                model.search(term: searchText)
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    showingResults = true
+                    model.search(term: searchText)
+                }
             }
             .onAppear {
                 model.setServer(server: server)
+                model.setConnectionPool(connectionPool: connectionPool)
             }
             .onChange(of: server) {
                 model.setServer(server: server)
+                model.setConnectionPool(connectionPool: connectionPool)
+            }
+    }
+}
+
+struct SubSearch: View {
+    @EnvironmentObject var model: SearchModel
+    @Binding var server: MPDServer
+    @Binding var connectionPool: MPDConnectionPool
+
+    @Binding var searchText: String
+    @Binding var isShowingSheet: Bool
+    @Environment(\.isSearching) var isSearching
+    @Binding var showingResults: Bool
+    @State var isShowingPlaylistSheet = false
+    @State var selectedSongs: [Song]
+
+    var body: some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                // Header with enhanced styling
+                headerView
+                
+                // Search content
+                NavigationStack {
+                    ZStack {
+                        // Background gradient
+                        LinearGradient(
+                            gradient: Gradient(colors: [Color(.systemBackground), Color(.systemGray6)]),
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .ignoresSafeArea()
+                        
+                        if model.isEmpty && !searchText.isEmpty && !isSearching {
+                            // Empty state
+                            emptyStateView
+                        } else if model.isEmpty && searchText.isEmpty {
+                            // Initial state
+                            initialStateView
+                        } else {
+                            // Results
+                            searchResultsList
+                        }
+                    }
+                    .onChange(of: isSearching) {
+                        if !isSearching && searchText.isEmpty {
+                            withAnimation(.easeInOut(duration: 0.3)) {
+                                showingResults = false
+                                model.clear()
+                            }
+                        }
+                    }
+                }
             }
         }
+        .sheet(isPresented: $isShowingPlaylistSheet) {
+            PlaylistSheet(selectedSongs: self.$selectedSongs, server: self.server, connectionPool: self.connectionPool)
+                .presentationDragIndicator(.visible)
+        }
+    }
+    
+    private var headerView: some View {
+        ZStack {
+            // Gradient background
+            LinearGradient(
+                gradient: Gradient(colors: [
+                    Color.blue.opacity(0.8),
+                    Color.purple.opacity(0.6),
+                    Color.clear
+                ]),
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .frame(height: 100)
+            
+            // Header content
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Search")
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                    
+                    if !server.host.isEmpty {
+                        Text("Connected to \(server.host):\(server.port)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                
+                Spacer()
+                
+                connectionButton
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
+        }
+        .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 4)
+    }
+    
+    // MARK: - Connection Button
+    private var connectionButton: some View {
+        Button(action: showConnectionsSheet) {
+            Image(systemName: "app.connected.to.app.below.fill")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 44, height: 44)
+                .background(
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.blue, .purple],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
+                )
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(1.0)
+        .animation(.easeInOut(duration: 0.1), value: false)
+    }
+    
+    private var initialStateView: some View {
+        VStack(spacing: 24) {
+            Spacer()
+            
+            Image(systemName: "magnifyingglass.circle.fill")
+                .font(.system(size: 80))
+                .foregroundStyle(.blue.gradient)
+            
+            VStack(spacing: 8) {
+                Text("Discover Your Music")
+                    .font(.title2)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                
+                Text("Search for artists, albums, and songs\nin your music library")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            
+            Spacer()
+        }
+        .padding()
+    }
+    
+    private var emptyStateView: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            
+            Image(systemName: "music.note.list")
+                .font(.system(size: 60))
+                .foregroundStyle(.gray.opacity(0.6))
+            
+            VStack(spacing: 8) {
+                Text("No Results Found")
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                
+                Text("Try searching with different keywords")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+            }
+            
+            Spacer()
+        }
+        .padding()
+    }
+    
+    private var searchResultsList: some View {
+        List {
+            if !model.artists.isEmpty {
+                Section {
+                    ForEach(model.artists, id: \.id) { artist in
+                        NavigationLink(destination: ArtistAlbums(artist, server: server, connectionPool: connectionPool)) {
+                            ArtistCell(artist)
+                                .padding(.vertical, 4)
+                        }
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    }
+                } header: {
+                    sectionHeader(title: "Artists", count: model.artists.count, icon: "person.circle.fill")
+                }
+            }
+            
+            if !model.albums.isEmpty {
+                Section {
+                    ForEach(model.albums, id: \.id) { album in
+                        NavigationLink(destination: Songs(artist: Artist(id: UUID(), name: album.artist, tags: []), album: album, server: server, connectionPool: connectionPool)) {
+                            AlbumCell(album)
+                                .padding(.vertical, 4)
+                        }
+                        .listRowInsets(EdgeInsets(top: 8, leading: 20, bottom: 8, trailing: 20))
+                    }
+                } header: {
+                    sectionHeader(title: "Albums", count: model.albums.count, icon: "opticaldisc.fill")
+                }
+            }
+            
+            if !model.songs.isEmpty {
+                Section {
+                    ForEach(model.songs, id: \.id) { song in
+                        SongSearchCell(song)
+                            .padding(.vertical, 4)
+                            .contextMenu {
+                                Button {
+                                    //let client = AddSongsToQueue(host: self.server.host, port: self.server.port)
+                                    let client = AddSongsToQueueHandler(connectionPool: connectionPool)
+                                    client.addSongs(songs: [song])
+                                } label: {
+                                    Label("Add to Queue", systemImage: "plus.circle.fill")
+                                }
+                                
+                                Button {
+                                    playlistSelected(song: song)
+                                } label: {
+                                    Label("Add to Playlist", systemImage: "music.note.list")
+                                }
+                            }
+                    }
+                } header: {
+                    sectionHeader(title: "Songs", count: model.songs.count, icon: "music.note")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+    
+    private func playlistSelected(song: Song) {
+        selectedSongs = []
+        selectedSongs.append(song)
+        isShowingPlaylistSheet = true
+    }
+
+    
+    private func sectionHeader(title: String, count: Int, icon: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.blue)
+            
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
+            
+            Spacer()
+            
+            Text("\(count)")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Color.secondary.opacity(0.1))
+                .clipShape(Capsule())
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .textCase(nil)
     }
     
     private func showConnectionsSheet() {
@@ -100,20 +310,44 @@ class SearchModel: ObservableObject, SearchListener {
     
     var server: MPDServer? = nil
     
+    var isEmpty: Bool {
+        songs.isEmpty && artists.isEmpty && albums.isEmpty
+    }
+    
     func setServer(server: MPDServer) {
         self.server = server
     }
     
+    var connectionPool: MPDConnectionPool? = nil
+
+    func setConnectionPool(connectionPool: MPDConnectionPool) {
+        self.connectionPool = connectionPool
+    }
+    
     func clear() {
-        songs.removeAll()
-        artists.removeAll()
-        albums.removeAll()
+        DispatchQueue.main.async {
+            self.songs.removeAll()
+            self.artists.removeAll()
+            self.albums.removeAll()
+        }
     }
 
-    func search(term: String) {
+    @MainActor func search(term: String) {
+        /*
+        guard let server = server else {
+            ErrorModel.shared.showError("MPD Server not set")
+            return
+        }
+         */
+        guard let connectionPool = connectionPool else {
+            ErrorModel.shared.showError("MPD Connection Pool not set")
+            return
+        }
+
         self.clear()
         self.term = term
-        let client = SearchDB(host: self.server?.host ?? "127.0.0.1", port: self.server?.port ?? 6600)
+        //let client = SearchDB(host: server.host, port: server.port)
+        let client = SearchDBHandler(connectionPool: connectionPool)
         client.search(listener: self, query: term)
     }
     
@@ -122,7 +356,22 @@ class SearchModel: ObservableObject, SearchListener {
         Task { @MainActor in
             var artistCheck: [String] = []
             var albumCheck: [String] = []
-            for song in songs {
+            
+            // Sort songs by relevance (exact matches first, then contains)
+            let sortedSongs = songs.sorted { song1, song2 in
+                let title1Lower = song1.title.lowercased()
+                let title2Lower = song2.title.lowercased()
+                
+                let exact1 = title1Lower == termlower
+                let exact2 = title2Lower == termlower
+                
+                if exact1 && !exact2 { return true }
+                if exact2 && !exact1 { return false }
+                
+                return title1Lower.hasPrefix(termlower) && !title2Lower.hasPrefix(termlower)
+            }
+            
+            for song in sortedSongs {
                 if !artistCheck.contains(song.artist) {
                     artistCheck.append(song.artist)
                     if song.artist.lowercased().contains(termlower) {
@@ -130,6 +379,7 @@ class SearchModel: ObservableObject, SearchListener {
                         artists.append(artist)
                     }
                 }
+                
                 if !albumCheck.contains(song.album) {
                     albumCheck.append(song.album)
                     if song.album.lowercased().contains(termlower) {
@@ -137,15 +387,21 @@ class SearchModel: ObservableObject, SearchListener {
                         albums.append(album)
                     }
                 }
+                
                 if song.title.lowercased().contains(termlower) {
                     self.songs.append(song)
                 }
             }
+            
+            // Sort artists and albums alphabetically
+            artists.sort { $0.name < $1.name }
+            albums.sort { $0.name < $1.name }
         }
     }
     
     func onError(_ error: String) {
-        ErrorModel.shared.showError(error)
+        Task { @MainActor in
+            ErrorModel.shared.showError(error)
+        }
     }
 }
-

@@ -17,6 +17,7 @@ struct PlaylistSheet: View {
     @Binding var selectedSongs: [Song]
 
     let server: MPDServer
+    let connectionPool: MPDConnectionPool
 
     var isSearching: Bool {
         return !searchQuery.isEmpty
@@ -24,92 +25,207 @@ struct PlaylistSheet: View {
 
     private func fetchSearchResults(for query: String) {
         searchResults = playlistsModel.playlists.filter {
-            $0.name.contains(query)
+            $0.name.localizedCaseInsensitiveContains(query)
         }
     }
 
     var body: some View {
-        VStack {
-            Text("Select or Create New Playlist")
-                .font(.largeTitle)
-                .padding(.vertical)
-            HStack {
-                Spacer()
-                Text("Playlist Name")
-                TextField("Name", text: $name)
-                    .onChange(of: name) {
-                        name.isEmpty ? (createDisabled = true) : (createDisabled = false)
+        NavigationView {
+            VStack(spacing: 20) {
+                // Header Section
+                VStack(spacing: 16) {
+                    HStack {
+                        Image(systemName: "music.note.list")
+                            .font(.title2)
+                            .foregroundColor(.accentColor)
+                        Text("Add to Playlist")
+                            .font(.title2)
+                            .fontWeight(.semibold)
+                        Spacer()
                     }
-                Spacer()
-            }
-            HStack {
-                Button {
-                    let client = AddSongsToPlaylist(host: self.server.host, port: self.server.port)
-                    Task {
-                        client.addSongs(songs: self.selectedSongs, playlist: self.name)
-                    }
-                    dismiss()
-                } label: {
-                    Label("Create", systemImage: "plus.circle")
-                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal)
+                    
+                    Text("\(selectedSongs.count) song\(selectedSongs.count == 1 ? "" : "s") selected")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
                 }
-                .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity)
-                .disabled(createDisabled)
-                Button {
-                    dismiss()
-                } label: {
-                    Label("Cancel", systemImage: "return")
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .padding()
-            HStack {
-                TextField("Search Playlists", text: $searchQuery)
-                    .controlSize(.large)
-                    .onChange(of: searchQuery) {
-                        self.fetchSearchResults(for: searchQuery)
+                .padding(.top, 10)
+                
+                // Create New Playlist Section
+                VStack(spacing: 16) {
+                    HStack {
+                        Label("Create New Playlist", systemImage: "plus.circle.fill")
+                            .font(.headline)
+                            .foregroundColor(.accentColor)
+                        Spacer()
                     }
-                    .textFieldStyle(.roundedBorder)
-                    .padding([.leading])
-                    .modifier(ClearButton(text: $searchQuery))
-                Text("Total: \(playlistsModel.playlists.count)").padding([.trailing])
-            }
-            List {
-                if isSearching {
-                    ForEach(searchResults) { playlist in
-                        Text(playlist.name)
-                            .onTapGesture {
-                                let client = AddSongsToPlaylist(host: self.server.host, port: self.server.port)
+                    .padding(.horizontal)
+                    
+                    VStack(spacing: 12) {
+                        TextField("Enter playlist name", text: $name)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.body)
+                            .onChange(of: name) {
+                                createDisabled = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            }
+                            .padding(.horizontal)
+                        
+                        HStack(spacing: 12) {
+                            Button {
+                                let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                                //let client = AddSongsToPlaylist(host: self.server.host, port: self.server.port)
+                                let client = AddSongsToPlaylistHandler(connectionPool: connectionPool)
                                 Task {
-                                    client.addSongs(songs: self.selectedSongs, playlist: playlist.name)
+                                    client.addSongs(songs: self.selectedSongs, playlist: trimmedName)
                                 }
                                 dismiss()
+                            } label: {
+                                Label("Create Playlist", systemImage: "plus.circle.fill")
+                                    .font(.body)
+                                    .fontWeight(.medium)
+                                    .frame(maxWidth: .infinity)
                             }
-                    }
-                } else {
-                    ForEach(playlistsModel.playlists) { playlist in
-                        Text(playlist.name)
-                            .onTapGesture {
-                                let client = AddSongsToPlaylist(host: self.server.host, port: self.server.port)
-                                Task {
-                                    client.addSongs(songs: self.selectedSongs, playlist: playlist.name)
-                                }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(createDisabled)
+                            
+                            Button {
                                 dismiss()
+                            } label: {
+                                Label("Cancel", systemImage: "xmark.circle")
+                                    .font(.body)
+                                    .fontWeight(.medium)
+                                    .frame(maxWidth: .infinity)
                             }
+                            .buttonStyle(.bordered)
+                        }
+                        .padding(.horizontal)
                     }
                 }
+                .padding(.vertical, 16)
+                .background(
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color(.systemGray6))
+                )
+                .padding(.horizontal)
+                
+                // Existing Playlists Section
+                VStack(spacing: 16) {
+                    HStack {
+                        Label("Existing Playlists", systemImage: "list.bullet.rectangle")
+                            .font(.headline)
+                            .foregroundColor(.accentColor)
+                        Spacer()
+                        Text("\(playlistsModel.playlists.count) total")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .fill(Color(.systemGray5))
+                            )
+                    }
+                    .padding(.horizontal)
+                    
+                    // Search Bar
+                    HStack {
+                        TextField("Search playlists...", text: $searchQuery)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: searchQuery) {
+                                self.fetchSearchResults(for: searchQuery)
+                            }
+                            .modifier(ClearButton(text: $searchQuery))
+                    }
+                    .padding(.horizontal)
+                    
+                    // Playlist List
+                    List {
+                        let displayedPlaylists = isSearching ? searchResults : playlistsModel.playlists
+                        
+                        if displayedPlaylists.isEmpty {
+                            HStack {
+                                Spacer()
+                                VStack(spacing: 8) {
+                                    Image(systemName: isSearching ? "magnifyingglass" : "music.note.list")
+                                        .font(.title2)
+                                        .foregroundColor(.secondary)
+                                    Text(isSearching ? "No playlists found" : "No playlists available")
+                                        .font(.subheadline)
+                                        .foregroundColor(.secondary)
+                                }
+                                .padding(.vertical, 32)
+                                Spacer()
+                            }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                        } else {
+                            ForEach(displayedPlaylists) { playlist in
+                                PlaylistRow(playlist: playlist) {
+                                    let client = AddSongsToPlaylistHandler(connectionPool: connectionPool)
+                                    //let client = AddSongsToPlaylist(host: self.server.host, port: self.server.port)
+                                    Task {
+                                        client.addSongs(songs: self.selectedSongs, playlist: playlist.name)
+                                    }
+                                    dismiss()
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.insetGrouped)
+                    .scrollContentBackground(.hidden)
+                }
+                
+                Spacer()
             }
+            .navigationBarHidden(true)
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
         }
         .onAppear {
             playlistsModel.setServer(server: server)
-
+            playlistsModel.setConnectionPool(connectionPool: connectionPool)
             Task {
                 await playlistsModel.fetchPlaylists()
             }
         }
+    }
+}
+
+struct PlaylistRow: View {
+    let playlist: Playlist
+    let onTap: () -> Void
+    
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                Image(systemName: "music.note.list")
+                    .font(.title3)
+                    .foregroundColor(.accentColor)
+                    .frame(width: 24, height: 24)
+                
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playlist.name)
+                        .font(.body)
+                        .fontWeight(.medium)
+                        .foregroundColor(.primary)
+                        .multilineTextAlignment(.leading)
+                    
+                    // You can add more playlist details here if available
+                    // Text("Songs: \(playlist.songCount)")
+                    //     .font(.caption)
+                    //     .foregroundColor(.secondary)
+                }
+                
+                Spacer()
+                
+                Image(systemName: "plus.circle")
+                    .font(.title3)
+                    .foregroundColor(.accentColor)
+            }
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }

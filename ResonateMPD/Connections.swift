@@ -6,89 +6,251 @@
 //
 
 import SwiftUI
+import SwiftData
 
 struct Connections: View {
     @StateObject private var bonjourService = BonjourService()
     @Environment(\.dismiss) private var dismiss
     @Binding var server: MPDServer
+    @Binding var connectionPool: MPDConnectionPool
 
+    @State private var isScanning = false
+    @Query var servers: [MPDServer]
+    
     var body: some View {
         NavigationView {
-            NavigationStack {
-                VStack {
+            VStack(spacing: 0) {
+                // Header
+                VStack(spacing: 8) {
                     Text("MPD Connections")
                         .font(.largeTitle)
-                        .padding(.vertical)
-                    VStack(alignment: .leading) {
-                        Section(header: Text("Discovered").font(.title2) ) {
-                            List {
-                                
-                                VStack(alignment: .leading)  {
-                                    Text("Test")
-                                    Text("192.168.50.174")
-                                    Text("6600")
-                                }
-                                .onTapGesture {
-                                    server.host = "192.168.50.174"
-                                    server.port = 6600
-                                    server.name = "Test"
-                                    server.id = UUID()
-                                    dismiss()
-                                }
-                                
-                                ForEach(bonjourService.servers, id: \.id) { s in
-                                        VStack(alignment: .leading)  {
-                                            Text(s.name)
-                                            Text("\(s.host)")
-                                            Text("\(s.port)")
-                                        }
-                                        .onTapGesture {
-                                            server.host = s.host
-                                            server.port = s.port
-                                            server.name = s.name
-                                            server.id = UUID()
-                                            dismiss()
-                                        }
-                                }
-                            }
-                            .listStyle(.plain)
-                        }
-                        .padding(.leading)
-                        Section(header: Text("Configured").font(.title2)) {
-                            List {
-                                Text("No devices found")
-                            }
-                            .listStyle(PlainListStyle())
-                        }
-                        .padding(.leading)
-                    }
-                    HStack {
-                        NavigationLink(destination: NewConnection()) {
-                            Label("Add Connection", systemImage: "app.connected.to.app.below.fill")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .frame(maxWidth: .infinity)
-                        Button {
-                            bonjourService.servers.removeAll()
-                            bonjourService.startStop()
-                            bonjourService.startStop()
-                        } label: {
-                            Label("Rescan", systemImage: "viewfinder.circle.fill")
-                            .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding()
+                        .fontWeight(.bold)
+                        .foregroundColor(.primary)
+                    
+                    Text("Discover and connect to MPD servers")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
                 }
-                .onAppear() {
-                    bonjourService.startStop()
-                    print(documentsUrl)
-                    createAlbumArtDir()
+                .padding(.top, 20)
+                .padding(.horizontal)
+                
+                // Content
+                ScrollView {
+                    LazyVStack(spacing: 24) {
+                        // Discovered Servers Section
+                        serverSection(
+                            title: "Discovered Servers",
+                            servers: getAllServers(),
+                            emptyMessage: isScanning ? "Scanning for servers..." : "No servers found"
+                        )
+                        
+                        // Configured Servers Section
+                        serverSection(
+                            title: "Configured Servers",
+                            servers: servers,
+                            emptyMessage: "No configured servers"
+                        )
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 20)
+                }
+                
+                Spacer()
+                
+                // Action Buttons
+                VStack(spacing: 12) {
+                    HStack(spacing: 12) {
+                        NavigationLink(destination: NewConnection()) {
+                            HStack {
+                                Image(systemName: "plus.circle.fill")
+                                Text("Add Connection")
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Color.accentColor)
+                            .foregroundColor(.white)
+                            .cornerRadius(10)
+                        }
+                        
+                        Button(action: rescanServers) {
+                            HStack {
+                                Image(systemName: isScanning ? "arrow.clockwise" : "arrow.clockwise.circle.fill")
+                                    .rotationEffect(.degrees(isScanning ? 360 : 0))
+                                    .animation(isScanning ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: isScanning)
+                                Text("Rescan")
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Color.secondary.opacity(0.1))
+                            .foregroundColor(.primary)
+                            .cornerRadius(10)
+                        }
+                        .disabled(isScanning)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 20)
+            }
+            .navigationBarHidden(true)
+            .background(Color(UIColor.systemGroupedBackground))
+        }
+        .onAppear {
+            startInitialScan()
+        }
+    }
+    
+    // MARK: - Helper Views
+    
+    @ViewBuilder
+    private func serverSection(title: String, servers: [MPDServer], emptyMessage: String) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(title)
+                    .font(.title2)
+                    .fontWeight(.semibold)
+                    .foregroundColor(.primary)
+                
+                Spacer()
+                
+                if title.contains("Discovered") && !servers.isEmpty {
+                    Text("\(servers.count) found")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.secondary.opacity(0.1))
+                        .cornerRadius(6)
+                }
+            }
+            
+            if servers.isEmpty {
+                emptyStateView(message: emptyMessage)
+            } else {
+                LazyVStack(spacing: 8) {
+                    ForEach(servers, id: \.id) { server in
+                        ServerRow(server: server) {
+                            selectServer(server)
+                        }
+                    }
                 }
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 16)
+        .background(Color(UIColor.systemBackground))
+        .cornerRadius(12)
+    }
+    
+    @ViewBuilder
+    private func emptyStateView(message: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: "wifi.circle")
+                .font(.system(size: 32))
+                .foregroundColor(.secondary)
+            
+            Text(message)
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+    }
+    
+    // MARK: - Helper Methods
+    
+    private func getAllServers() -> [MPDServer] {
+        let servers = bonjourService.servers
+        return servers
+    }
+    
+    private func selectServer(_ selectedServer: MPDServer) {
+        if server.host != "" {
+            connectionPool.close()
+        }
+        server = selectedServer
+        connectionPool = MPDConnectionPool(server: server)
+        dismiss()
+    }
+    
+    private func rescanServers() {
+        withAnimation {
+            isScanning = true
+        }
+        
+        bonjourService.servers.removeAll()
+        bonjourService.startStop()
+        bonjourService.startStop()
+        
+        // Simulate scanning duration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            withAnimation {
+                isScanning = false
+            }
+        }
+    }
+    
+    private func startInitialScan() {
+        bonjourService.startStop()
+        createAlbumArtDir()
+    }
+}
+
+// MARK: - Supporting Views
+
+struct ServerRow: View {
+    let server: MPDServer
+    let onTap: () -> Void
+    @Environment(\.modelContext) var modelContext
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                // Server Icon
+                Image(systemName: "server.rack")
+                    .font(.system(size: 20))
+                    .foregroundColor(.accentColor)
+                    .frame(width: 32, height: 32)
+                    .background(Color.accentColor.opacity(0.1))
+                    .cornerRadius(8)
+                
+                // Server Info
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(server.name)
+                        .font(.headline)
+                        .foregroundColor(.primary)
+                    
+                        Text(server.host)
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                        
+                    Text(verbatim: "\(server.port)")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                }
+                .contextMenu {
+                    Button {
+                        modelContext.delete(server)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+                Spacer()
+                
+                // Connection Indicator
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(Color(UIColor.systemBackground))
+            .cornerRadius(8)
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+            )
+        }
+        .buttonStyle(PlainButtonStyle())
     }
 }

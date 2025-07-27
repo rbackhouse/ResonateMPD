@@ -11,146 +11,302 @@ struct PlaylistDetails: View {
     @Environment(\.presentationMode) var presentationMode: Binding<PresentationMode>
     @StateObject private var model = PlaylistDetailModel()
     @State private var showingAlert = false
+    @State private var selectedSong: Int?
+    @State private var showingActionSheet = false
+    @State private var animateButtons = false
 
     let server: MPDServer
+    let connectionPool: MPDConnectionPool
     let playlist: Playlist
     
     var body: some View {
-        VStack {
-            Section(header: header, content: {})
-                .textCase(nil)
-                .foregroundColor(Color.primary)
-
-            List {
-                ForEach(model.songs.indices, id: \.self) { i in
-                    HStack {
-                        VStack {
-                            Spacer()
-                            loadAlbumArtForSong(song: model.songs[i])
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 50, height: 50)
-                            Spacer()
-                        }
-                        VStack(alignment: .leading) {
-                            Text(model.songs[i].title).font(.headline)
-                            Text("by \(model.songs[i].artist)").font(.subheadline)
-                            Text("Album: \(model.songs[i].album)").font(.subheadline)
-                        }
-                        Spacer()
-                        Button {
-                            
-                        } label: {
-                            Label("", systemImage: "ellipsis")
-                        }
-                        .buttonStyle(BorderlessButtonStyle())
+        GeometryReader { geometry in
+            ZStack {
+                // Background gradient
+                LinearGradient(
+                    gradient: Gradient(colors: [
+                        Color(.systemBackground),
+                        Color(.systemGray6).opacity(0.3)
+                    ]),
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
+                
+                VStack(spacing: 0) {
+                    // Header with playlist info
+                    headerSection
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 16)
+                        .background(
+                            RoundedRectangle(cornerRadius: 16)
+                                .fill(Color(.systemBackground))
+                                .shadow(color: .black.opacity(0.1), radius: 8, x: 0, y: 4)
+                        )
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                    
+                    // Songs list
+                    if model.songs.isEmpty {
+                        emptyStateView
+                    } else {
+                        songsList
                     }
-                    .contextMenu {
-                        Button {
-                            let client = PlaylistCommand(host: self.server.host, port: self.server.port)
-                            client.delete(self.playlist.name, pos: i)
-                            Task {
-                                await model.fetchPlaylist(playlistname: playlist.name)
-                            }
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
-                        Button {
-                            let client = PlaylistCommand(host: self.server.host, port: self.server.port)
-                            client.move(self.playlist.name, pos: i, to: i - 1)
-                            Task {
-                                await model.fetchPlaylist(playlistname: playlist.name)
-                            }
-                        } label: {
-                            Label("Move Up", systemImage: "arrow.up")
-                        }
-                        Button {
-                            let client = PlaylistCommand(host: self.server.host, port: self.server.port)
-                            client.move(self.playlist.name, pos: i, to: i + 1)
-                            Task {
-                                await model.fetchPlaylist(playlistname: playlist.name)
-                            }
-                        } label: {
-                            Label("Move Down", systemImage: "arrow.down")
-                        }
-                        Button {
-                            let client = PlaylistCommand(host: self.server.host, port: self.server.port)
-                            client.move(self.playlist.name, pos: i, to: 0)
-                            Task {
-                                await model.fetchPlaylist(playlistname: playlist.name)
-                            }
-                        } label: {
-                            Label("Move to Top", systemImage: "arrow.up.to.line")
-                        }
-                        Button {
-                            let client = PlaylistCommand(host: self.server.host, port: self.server.port)
-                            client.move(self.playlist.name, pos: i, to: model.songs.count - 1)
-                            Task {
-                                await model.fetchPlaylist(playlistname: playlist.name)
-                            }
-                        } label: {
-                            Label("Move to Bottom", systemImage: "arrow.down.to.line")
-                        }
-                    }
-
                 }
             }
         }
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             model.setServer(server: server)
+            model.setConnectionPool(connectionPool: connectionPool)
             Task {
                 await model.fetchPlaylist(playlistname: playlist.name)
             }
+            withAnimation(.spring(response: 0.6, dampingFraction: 0.8)) {
+                animateButtons = true
+            }
         }
     }
     
-    private var header: some View {
-        VStack {
-            Text(playlist.name)
-                .font(.title2)
-            buttonRow
+    private var headerSection: some View {
+        VStack(spacing: 16) {
+            // Playlist title with icon
+            HStack {
+                Image(systemName: "music.note.list")
+                    .font(.title2)
+                    .foregroundColor(.accentColor)
+                    .scaleEffect(animateButtons ? 1.0 : 0.8)
+                    .animation(.spring(response: 0.6, dampingFraction: 0.8).delay(0.1), value: animateButtons)
+                
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(playlist.name)
+                        .font(.title2)
+                        .fontWeight(.bold)
+                        .foregroundColor(.primary)
+                    
+                    Text("\(model.songs.count) songs")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                
+                Spacer()
+            }
+            
+            // Action buttons
+            HStack(spacing: 12) {
+                Button(action: queueSelected) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("Play All")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.accentColor)
+                    )
+                    .foregroundColor(.white)
+                }
+                .scaleEffect(animateButtons ? 1.0 : 0.8)
+                .animation(.spring(response: 0.6, dampingFraction: 0.8).delay(0.2), value: animateButtons)
+                
+                Button(action: showAlert) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("Delete")
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color(.systemGray5))
+                    )
+                    .foregroundColor(.primary)
+                }
+                .scaleEffect(animateButtons ? 1.0 : 0.8)
+                .animation(.spring(response: 0.6, dampingFraction: 0.8).delay(0.3), value: animateButtons)
+                
+                Spacer()
+            }
         }
     }
     
-    private var buttonRow: some View {
-        HStack {
-            Button(action: queueSelected) {
-                HStack {
-                    Image(systemName: "list.dash")
-                    Text("Queue")
-                }
-                .frame(maxWidth: 200)
+    private var emptyStateView: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            
+            Image(systemName: "music.note")
+                .font(.system(size: 64, weight: .thin))
+                .foregroundColor(.secondary)
+                .opacity(0.5)
+            
+            VStack(spacing: 8) {
+                Text("No Songs")
+                    .font(.title2)
+                    .fontWeight(.semibold)
+                    .foregroundColor(.primary)
+                
+                Text("This playlist is empty")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
             }
-            .buttonStyle(.borderedProminent)
-            .animation(.easeInOut(duration: 0.1), value: true)
-            Button(action: showAlert) {
-                HStack {
-                    Image(systemName: "trash")
-                    Text("Delete")
-                }
-                .frame(maxWidth: 200)
-            }
-            .buttonStyle(.borderedProminent)
-            .animation(.easeInOut(duration: 0.1), value: true)
-            .alert(
-                "Delete Playlist",
-                isPresented: $showingAlert
-            ) {
-                Button("Ok", action: delete)
-                Button("Cancel", action: showAlert)
-            } message: {
-                Text("Are you sure you want to delete this playlist?")
-            }
+            
+            Spacer()
         }
+        .padding()
+    }
+    
+    private var songsList: some View {
+        ScrollView {
+            LazyVStack(spacing: 8) {
+                ForEach(model.songs.indices, id: \.self) { index in
+                    songRow(for: index)
+                        .transition(.scale.combined(with: .opacity))
+                        .animation(.spring(response: 0.6, dampingFraction: 0.8).delay(Double(index) * 0.05), value: model.songs.count)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+        }
+    }
+    
+    private func songRow(for index: Int) -> some View {
+        let song = model.songs[index]
+        
+        return Button(action: {
+            selectedSong = index
+            showingActionSheet = true
+        }) {
+            HStack(spacing: 16) {
+                // Album artwork
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color(.systemGray5))
+                        .frame(width: 60, height: 60)
+                    
+                    loadAlbumArtForSong(song: song)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 60, height: 60)
+                        .clipped()
+                        .cornerRadius(12)
+                }
+                .shadow(color: .black.opacity(0.1), radius: 4, x: 0, y: 2)
+                
+                // Song info
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(song.title)
+                        .font(.headline)
+                        .fontWeight(.semibold)
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                    
+                    Text(song.artist)
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                    
+                    Text(song.album)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                
+                Spacer()
+                
+                // More options button
+                Button(action: {
+                    selectedSong = index
+                    showingActionSheet = true
+                }) {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            Circle()
+                                .fill(Color(.systemGray6))
+                        )
+                }
+                .buttonStyle(BorderlessButtonStyle())
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color(.systemBackground))
+                    .shadow(color: .black.opacity(0.05), radius: 4, x: 0, y: 2)
+            )
+        }
+        .buttonStyle(BorderlessButtonStyle())
+        .contextMenu {
+            contextMenuItems(for: index)
+        }
+        .confirmationDialog(
+            "Song Options",
+            isPresented: $showingActionSheet,
+            presenting: selectedSong
+        ) { index in
+            contextMenuItems(for: index)
+        }
+    }
+    
+    @ViewBuilder
+    private func contextMenuItems(for index: Int) -> some View {
+        Button(role: .destructive) {
+            deleteSong(at: index)
+        } label: {
+            Label("Delete", systemImage: "trash")
+        }
+        
+        Divider()
+        
+        Button {
+            moveSong(from: index, to: index - 1)
+        } label: {
+            Label("Move Up", systemImage: "arrow.up")
+        }
+        .disabled(index == 0)
+        
+        Button {
+            moveSong(from: index, to: index + 1)
+        } label: {
+            Label("Move Down", systemImage: "arrow.down")
+        }
+        .disabled(index == model.songs.count - 1)
+        
+        Divider()
+        
+        Button {
+            moveSong(from: index, to: 0)
+        } label: {
+            Label("Move to Top", systemImage: "arrow.up.to.line")
+        }
+        .disabled(index == 0)
+        
+        Button {
+            moveSong(from: index, to: model.songs.count - 1)
+        } label: {
+            Label("Move to Bottom", systemImage: "arrow.down.to.line")
+        }
+        .disabled(index == model.songs.count - 1)
     }
     
     private func queueSelected() {
-        let client = PlaylistCommand(host: self.server.host, port: self.server.port)
+        //let client = PlaylistCommand(host: self.server.host, port: self.server.port)
+        let client = PlaylistCommandHandler(connectionPool: connectionPool)
         client.play(self.playlist.name)
     }
 
     private func delete() {
-        let client = PlaylistCommand(host: self.server.host, port: self.server.port)
+        //let client = PlaylistCommand(host: self.server.host, port: self.server.port)
+        let client = PlaylistCommandHandler(connectionPool: connectionPool)
         client.remove(self.playlist.name)
         self.presentationMode.wrappedValue.dismiss()
     }
@@ -158,8 +314,49 @@ struct PlaylistDetails: View {
     private func showAlert() {
         showingAlert.toggle()
     }
+    
+    private func deleteSong(at index: Int) {
+        withAnimation(.easeInOut(duration: 0.3)) {
+            //let client = PlaylistCommand(host: self.server.host, port: self.server.port)
+            let client = PlaylistCommandHandler(connectionPool: connectionPool)
+            client.delete(self.playlist.name, pos: index)
+            Task {
+                await model.fetchPlaylist(playlistname: playlist.name)
+            }
+        }
+    }
+    
+    private func moveSong(from source: Int, to destination: Int) {
+        guard source != destination else { return }
+        
+        withAnimation(.easeInOut(duration: 0.3)) {
+            //let client = PlaylistCommand(host: self.server.host, port: self.server.port)
+            let client = PlaylistCommandHandler(connectionPool: connectionPool)
+            client.move(self.playlist.name, pos: source, to: destination)
+            Task {
+                await model.fetchPlaylist(playlistname: playlist.name)
+            }
+        }
+    }
 }
 
+// MARK: - Alert Extension
+extension PlaylistDetails {
+    private var deleteAlert: some View {
+        EmptyView()
+            .alert(
+                "Delete Playlist",
+                isPresented: $showingAlert
+            ) {
+                Button("Delete", role: .destructive, action: delete)
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Are you sure you want to delete '\(playlist.name)'? This action cannot be undone.")
+            }
+    }
+}
+
+// MARK: - Model remains the same
 class PlaylistDetailModel: ObservableObject, QueueListener {
     @Published var songs: [Song] = []
     var server: MPDServer? = nil
@@ -168,18 +365,40 @@ class PlaylistDetailModel: ObservableObject, QueueListener {
         self.server = server
     }
     
+    var connectionPool: MPDConnectionPool? = nil
+
+    func setConnectionPool(connectionPool: MPDConnectionPool) {
+        self.connectionPool = connectionPool
+    }
+    
     func fetchPlaylist(playlistname: String?) async {
-        let client = GetQueue(host: self.server?.host ?? "127.0.0.1", port: self.server?.port ?? 6600)
+        /*
+        guard let server = server else {
+            await ErrorModel.shared.showError("MPD Server not set")
+            return
+        }
+         */
+        guard let connectionPool = connectionPool else {
+            await ErrorModel.shared.showError("MPD Connection Pool not set")
+            return
+        }
+
+        //let client = GetQueue(host: server.host, port: server.port)
+        let client = GetQueueHandler(connectionPool: connectionPool)
         client.getQueue(listener: self, playlistname: playlistname)
     }
 
     func onQueueReceived(_ songs: [Song]) {
         Task { @MainActor in
-            self.songs = songs
+            withAnimation(.easeInOut(duration: 0.5)) {
+                self.songs = songs
+            }
         }
     }
     
     func onError(_ error: String) {
-        ErrorModel.shared.showError(error)
+        Task { @MainActor in
+            ErrorModel.shared.showError(error)
+        }
     }
 }
