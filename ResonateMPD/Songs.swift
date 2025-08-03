@@ -43,7 +43,9 @@ struct Songs: View {
                 
                 ScrollView {
                     VStack(spacing: 0) {
-                        // Header with parallax effect
+                        header
+                        /*
+                         // Header with parallax effect
                         GeometryReader { geometry in
                             header
                                 .offset(y: geometry.frame(in: .global).minY > 0 ? -geometry.frame(in: .global).minY * 0.5 : 0)
@@ -51,7 +53,7 @@ struct Songs: View {
                         }
                         .frame(height: 400)
                         .clipped()
-                        
+                        */
                         // Songs list
                         LazyVStack(spacing: 8) {
                             ForEach(model.songs.indices, id: \.self) { index in

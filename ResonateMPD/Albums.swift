@@ -165,6 +165,7 @@ struct Albums: View {
             }
         }
     }
+    
     private func clearSearch() {
         searchQuery = ""
         searchResults = []

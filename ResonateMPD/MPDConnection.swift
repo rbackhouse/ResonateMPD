@@ -11,7 +11,7 @@ protocol MPDListener {
     func onResponse(data: String)
     func onResponseError()
     func onError(err: String)
-    func onInit()
+    func onInit(version: String)
     func onStateChange(msg: String)
     func nnPauseResume()
     func onTimeout()
@@ -86,11 +86,12 @@ final class MPDMsgHandler: ChannelInboundHandler {
     func findInit() -> Bool {
         let data = String(bytes: self.buffer, encoding: String.Encoding.utf8)
         let response = data ?? ""
+        print(response)
         return response.hasPrefix("OK MPD")
     }
     
     func findBinary() {
-        let length = self.buffer.count
+        //let length = self.buffer.count
     }
     
     func findError() -> Bool {
@@ -140,8 +141,9 @@ final class MPDMsgHandler: ChannelInboundHandler {
         }
         
         if findInit() {
+            let data = String(bytes: self.buffer, encoding: String.Encoding.utf8) ?? ""
             self.buffer.removeAll()
-            self.delegate?.onInit()
+            self.delegate?.onInit(version: data)
         }
             
         if findError() {

@@ -10,7 +10,7 @@ import SwiftUI
 struct GenreAlbums: View {
     @State private var searchQuery: String = ""
     @State private var searchResults: [Album] = []
-    @State private var isSearchFocused: Bool = false
+    @FocusState private var isSearchFocused: Bool
     
     let genre: Genre
     let server: MPDServer
@@ -47,79 +47,91 @@ struct GenreAlbums: View {
         VStack(spacing: 16) {
             // Genre Title
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(genre.name)
-                        .font(.largeTitle)
-                        .fontWeight(.bold)
-                        .foregroundStyle(.primary)
-                    
-                    Text("\(genre.albums.count) albums")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+                Image(systemName: "rectangle.stack")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                Text(genre.name)
+                    .font(.largeTitle)
+                    .fontWeight(.bold)
+                    .foregroundStyle(.primary)
+                
                 Spacer()
+                
+                // Album count with styling
+                Text("\(isSearching ? searchResults.count : genre.albums.count)")
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(.regularMaterial)
+                    )
             }
-            
-            // Search Bar
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
             HStack(spacing: 12) {
                 HStack {
                     Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
+                        .foregroundColor(.secondary)
                         .font(.system(size: 16, weight: .medium))
                     
-                    TextField("Search albums and artists", text: $searchQuery)
+                    TextField("Search albums...", text: $searchQuery)
+                        .focused($isSearchFocused)
                         .textFieldStyle(.plain)
                         .font(.system(size: 16))
-                        .onTapGesture {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                isSearchFocused = true
-                            }
-                        }
                         .onChange(of: searchQuery) {
                             fetchSearchResults(for: searchQuery)
                         }
                     
                     if !searchQuery.isEmpty {
-                        Button(action: {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                searchQuery = ""
-                                isSearchFocused = false
-                            }
-                        }) {
+                        Button(action: clearSearch) {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .font(.system(size: 16))
+                                .foregroundColor(.secondary)
+                                .font(.system(size: 16, weight: .medium))
                         }
                         .buttonStyle(.plain)
+                        .transition(.opacity.combined(with: .scale))
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color(.systemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(
                     RoundedRectangle(cornerRadius: 12)
-                        .fill(Color(UIColor.systemGray6))
-                        .stroke(isSearchFocused ? Color.accentColor : Color.clear, lineWidth: 1)
+                        .stroke(isSearchFocused ? Color.accentColor : Color(.separator), lineWidth: 1)
                 )
-                
-                if isSearching {
-                    Text("\(albumCount) found")
+            }
+            .padding(.horizontal, 16)
+
+            // Search Results Indicator
+            if isSearching {
+                HStack {
+                    Image(systemName: "magnifyingglass")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .padding(.trailing, 4)
-                        .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    
+                    Text("Found \(searchResults.count) albums")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    
+                    Spacer()
                 }
+                .padding(.horizontal, 20)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
         .padding(.bottom, 12)
-        .background(
-            Rectangle()
-                .fill(.regularMaterial)
-                .ignoresSafeArea()
-        )
     }
     
+    private func clearSearch() {
+        searchQuery = ""
+        searchResults = []
+        isSearchFocused = false
+    }
+
     private var emptyStateView: some View {
         VStack(spacing: 16) {
             Image(systemName: isSearching ? "magnifyingglass" : "music.note.list")
@@ -151,7 +163,12 @@ struct GenreAlbums: View {
                 } else {
                     List {
                         ForEach(displayedAlbums) { album in
-                            NavigationLink(destination: destinationView(for: album)) {
+                            NavigationLink(destination: Songs(
+                                artist: Artist(id: UUID(), name: album.artist, tags: []),
+                                album: album,
+                                server: server,
+                                connectionPool: connectionPool
+                            )) {
                                 GenreAlbumCell(album, artwork: loadAlbumArt(album: album))
                                     .listRowSeparator(.hidden)
                                     .listRowBackground(Color.clear)
@@ -179,7 +196,7 @@ struct GenreAlbums: View {
             ))
         } else {
             // When browsing genre, go to genre songs
-            return AnyView(GenreSongs(server: server, connectionPool: connectionPool, genre: genre))
+            return AnyView(GenreSongs(selectedSongs: [], server: server, connectionPool: connectionPool, genre: genre))
         }
     }
 }
@@ -232,14 +249,7 @@ struct GenreAlbumCell: View {
             }
             
         }
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .padding(.horizontal, 20)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(Color(UIColor.systemBackground))
-                .shadow(color: .black.opacity(0.05), radius: 2, x: 0, y: 1)
-        )
-        .padding(.horizontal, 20)
-        .padding(.vertical, 4)
     }
 }

@@ -257,7 +257,7 @@ struct GenreRowView: View {
             Label("View Albums", systemImage: "rectangle.stack")
         }
         
-        NavigationLink(destination: GenreSongs(server: server, connectionPool: connectionPool, genre: genre)) {
+        NavigationLink(destination: GenreSongs(selectedSongs: [], server: server, connectionPool: connectionPool, genre: genre)) {
             Label("View Songs", systemImage: "music.note")
         }
         

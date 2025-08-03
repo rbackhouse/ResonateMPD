@@ -281,7 +281,7 @@ private struct AlbumArtView: View {
                     .fill(Color.gray.opacity(0.3))
             }
         }
-        .frame(width: 280, height: 280)
+        .frame(width: 250, height: 250)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .shadow(radius: 8)
     }
@@ -292,7 +292,7 @@ private struct SongInfoView: View {
     
     var body: some View {
         VStack(spacing: 8) {
-            Text(status?.currentSong.name ?? "No song playing")
+            Text(status?.title ?? "No song playing")
                 .font(.title2)
                 .fontWeight(.semibold)
                 .multilineTextAlignment(.center)
@@ -558,12 +558,12 @@ class StatusModel: ObservableObject, StatusListener {
 
         //let client = GetStatus(host: server.host, port: server.port)
         let client = GetStatusHandler(connectionPool: connectionPool)
-        print("Getting status")
         client.getStatus(listener: self)
     }
 
     func onStatus(_ status: Status) {
         Task { @MainActor in
+            //print(status.title)
             self.status = status
         }
     }

@@ -29,6 +29,8 @@ class MPDPooledClient: MPDProxy {
 
 class PoolListener: MPDListener {
     var proxy: MPDProxy!
+    var majorVersion: Int = 0
+    var minorVersion: Int = 0
 
     func setProxy(_ proxy: MPDProxy) {
         self.proxy = proxy
@@ -44,7 +46,13 @@ class PoolListener: MPDListener {
         proxy.onError(err: err)
     }
     
-    func onInit() {}
+    func onInit(version: String) {
+        let suffix = version.suffix(7)
+        let split = suffix.split(separator: ".")
+        let majorVersion = Int(split[1])
+        let minorVersion = Int(split[2])
+        print("Connected to MPD \(majorVersion ?? 0).\(minorVersion ?? 0)")
+    }
     
     func onStateChange(msg: String) {}
     
@@ -109,6 +117,14 @@ class MPDPooledConnection: ConnectionPoolItem, AtomicReference {
             print(error)
         }
         return self.eventLoop.makeSucceededFuture(())
+    }
+    
+    func getMajorVersion() -> Int {
+        return self.listener.majorVersion
+    }
+    
+    func getMinorVersion() -> Int {
+        return self.listener.minorVersion
     }
 }
 
@@ -379,6 +395,7 @@ class GetSongsForAlbumHandler: MPDPooledClient {
         let lines = data.split(whereSeparator: \.isNewline)
         var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
         for line in lines {
+            print(line)
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
                 song.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
@@ -649,13 +666,13 @@ class RunCommandHandler: MPDPooledClient {
     }
     
     func previous(listener: ErrorListener?) {
-        self.command = .pause
+        self.command = .previous
         self.listener = listener
         self.initConnection()
     }
     
     func next(listener: ErrorListener?) {
-        self.command = .pause
+        self.command = .next
         self.listener = listener
         self.initConnection()
     }
@@ -773,6 +790,7 @@ class SearchDBHandler: MPDPooledClient {
         var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
 
         for line in lines {
+            print(line)
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
                 song.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
@@ -789,14 +807,14 @@ class SearchDBHandler: MPDPooledClient {
             } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
                 song.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
                 song.b64file = toBase64(song.file)
-                songs.append(song)
-                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
-
             } else if line.hasPrefix(Prefixes.DURATION_PREFIX) {
                 let duration = String(line.dropFirst(Prefixes.DURATION_PREFIX.count))
                 if let value = Float(duration) {
                     song.duration = value
                 }
+                songs.append(song)
+                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
+
             } else if (line.hasPrefix(Prefixes.TIME_PREFIX)) {
                 let time = String(line.dropFirst(Prefixes.TIME_PREFIX.count))
                 if let intValue = Int(time) {
@@ -959,32 +977,30 @@ class GetAllGenresHandler: MPDPooledClient {
     }
     
     override func onResponse(data: String) {
-        var genres: [Genre] = []
+        var genres: [String: Genre] = [:]
         let lines = data.split(whereSeparator: \.isNewline)
-        var genre = Genre(id: UUID(), name: "", albums: [])
-        var currentAlbum: String = ""
         var currentArtist: String = ""
+        var currentAlbum: String = ""
         
         for line in lines {
             if line.hasPrefix(Prefixes.GENRE_PREFIX) {
-                genre.name = String(line.dropFirst(Prefixes.GENRE_PREFIX.count))
-                genre.name = genre.name.trim()
-                if !genre.name.isEmpty {
-                    if !currentAlbum.isEmpty && !currentArtist.isEmpty {
-                        genre.albums.append(Album(id: UUID(), name: currentAlbum, artist: currentArtist))
+                var name = String(line.dropFirst(Prefixes.GENRE_PREFIX.count))
+                name = name.trim()
+                if !name.isEmpty {
+                    if genres[name] == nil {
+                        genres[name] = Genre(id: UUID(), name: name, albums: [])
                     }
-                    if !genres.contains(where: { $0.name == genre.name }) {
-                        genres.append(genre)
-                        genre = Genre(id: UUID(), name: "", albums: [])
-                    }
+                    genres[name]!.albums.append(Album(id: UUID(), name: currentAlbum, artist: currentArtist))
                 }
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
                 currentArtist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
+            } else if line.hasPrefix(Prefixes.ALBUMARTIST_PREFIX) {
+                currentArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUM_PREFIX) {
                 currentAlbum = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
             }
         }
-        self.listener?.onGenres(genres: genres)
+        self.listener?.onGenres(genres: Array(genres.values))
         self.connectionPool.release(connection: self.connection!)
     }
     
@@ -1025,6 +1041,8 @@ class GetSongsForGenreHandler: MPDPooledClient {
                 song.artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUMARTIST_PREFIX) {
                 song.albumArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
+            } else if line.hasPrefix(Prefixes.ALBUM_PREFIX) {
+                song.album = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
             } else if line.hasPrefix(Prefixes.TRACK_PREFIX) {
                 let track = String(line.dropFirst(Prefixes.TRACK_PREFIX.count))
                 if let intValue = Int(track) {
@@ -1033,13 +1051,13 @@ class GetSongsForGenreHandler: MPDPooledClient {
             } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
                 song.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
                 song.b64file = toBase64(song.file)
-                songs.append(song)
-                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
             } else if line.hasPrefix(Prefixes.DURATION_PREFIX) {
                 let duration = String(line.dropFirst(Prefixes.DURATION_PREFIX.count))
                 if let value = Float(duration) {
                     song.duration = value
                 }
+                songs.append(song)
+                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
             } else if line.hasPrefix(Prefixes.TIME_PREFIX) {
                 let time = String(line.dropFirst(Prefixes.TIME_PREFIX.count))
                 if let value = Int(time) {

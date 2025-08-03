@@ -198,7 +198,7 @@ class MPDClient: MPDListener {
     
     func onError(err: String) {}
     
-    func onInit() {}
+    func onInit(version: String) {}
     
     func onStateChange(msg: String) {}
     

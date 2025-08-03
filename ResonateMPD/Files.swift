@@ -14,7 +14,7 @@ struct Files: View {
     @Binding var isShowingSheet: Bool
     @StateObject private var filesModel = FilesModel()
     @State var uri: String
-    
+
     var body: some View {
         VStack(spacing: 0) {
             // Header with gradient background
@@ -102,6 +102,8 @@ struct FilesView: View {
     @State var searchFileResults: [File] = []
     @State var searchDirResults: [Dir] = []
     @State private var isSearchFocused: Bool = false
+    @State var isShowingPlaylistSheet = false
+    @State var selectedSongs: [Song] = []
 
     var isSearching: Bool {
         return !searchQuery.isEmpty
@@ -253,6 +255,10 @@ struct FilesView: View {
                 await filesModel.fetchFiles(uri: self.uri)
             }
         }
+        .sheet(isPresented: $isShowingPlaylistSheet) {
+            PlaylistSheet(selectedSongs: self.$selectedSongs, server: self.server, connectionPool: self.connectionPool)
+                .presentationDragIndicator(.visible)
+        }
     }
     
     @ViewBuilder
@@ -267,6 +273,10 @@ struct FilesView: View {
         }
         
         Button {
+            selectedSongs = []
+            let song = Song(id: UUID(), title: file.title, track: 0, time: 0, duration: 0, artist: file.artist, albumArtist: "", file: file.file, b64file: file.b64file, album:file.album, qid: 0, position: 0, name: "")
+            selectedSongs.append(song)
+            isShowingPlaylistSheet = true
         } label: {
             Label("Add to Playlist", systemImage: "music.note.list")
         }

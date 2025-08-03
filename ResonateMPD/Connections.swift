@@ -97,6 +97,7 @@ struct Connections: View {
         .onAppear {
             startInitialScan()
         }
+        .interactiveDismissDisabled(true)
     }
     
     // MARK: - Helper Views

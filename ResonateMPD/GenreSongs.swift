@@ -9,27 +9,36 @@ import SwiftUI
 
 struct GenreSongs: View {
     @StateObject private var model = GenreSongsModel()
+    @State var isShowingPlaylistSheet = false
+    @State var selectedSongs: [Song]
+
     let server: MPDServer
     let connectionPool: MPDConnectionPool
 
     let genre: Genre
     
+    @State private var searchQuery: String = ""
+    @State private var searchResults: [Song] = []
+    @FocusState private var isSearchFocused: Bool
+    
+    private var isSearching: Bool {
+        !searchQuery.isEmpty
+    }
+    
+    private var displayedSongs: [Song] {
+        isSearching ? searchResults : model.songs
+    }
+    
+    private var genreCount: Int {
+        isSearching ? searchResults.count : model.songs.count
+    }
+
     var body: some View {
-        NavigationView {
-            ZStack {
-                // Background gradient
-                LinearGradient(
-                    gradient: Gradient(colors: [
-                        Color(UIColor.systemBackground),
-                        Color(UIColor.systemBackground).opacity(0.95)
-                    ]),
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                .ignoresSafeArea()
-                
+        NavigationStack {
+            VStack(spacing: 0) {
+                searchHeader
+
                 if model.songs.isEmpty {
-                    // Loading state
                     VStack(spacing: 20) {
                         ProgressView()
                             .scaleEffect(1.2)
@@ -38,15 +47,16 @@ struct GenreSongs: View {
                             .foregroundColor(.secondary)
                     }
                 } else {
-                    // Songs list
                     ScrollView {
                         LazyVStack(spacing: 12) {
-                            ForEach(model.songs.indices, id: \.self) { index in
+                            ForEach(displayedSongs.indices, id: \.self) { index in
                                 SongRowView(
                                     song: model.songs[index],
                                     server: server,
                                     connectionPool: connectionPool,
-                                    onMenuTap: { /* Handle menu action */ }
+                                    onMenuTap: { /* Handle menu action */ },
+                                    isShowingPlaylistSheet: $isShowingPlaylistSheet,
+                                    selectedSongs: $selectedSongs
                                 )
                                 .transition(.asymmetric(
                                     insertion: .move(edge: .trailing).combined(with: .opacity),
@@ -60,8 +70,10 @@ struct GenreSongs: View {
                     }
                 }
             }
-            .navigationTitle(genre.name)
-            .navigationBarTitleDisplayMode(.large)
+        }
+        .sheet(isPresented: $isShowingPlaylistSheet) {
+            PlaylistSheet(selectedSongs: self.$selectedSongs, server: self.server, connectionPool: self.connectionPool)
+                .presentationDragIndicator(.visible)
         }
         .onAppear {
             model.setServer(server: server)
@@ -70,6 +82,91 @@ struct GenreSongs: View {
                 await model.fetchSongs(genre: genre)
             }
         }
+    }
+    
+    private var searchHeader: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Image(systemName: "opticaldisc")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                
+                Text("\(genre.name)")
+                    .font(.largeTitle)
+                    .fontWeight(.bold)
+                    .foregroundStyle(.primary)
+                
+                Spacer()
+                
+                Text("\(isSearching ? searchResults.count : model.songs.count)")
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(.regularMaterial)
+                    )
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+
+            HStack(spacing: 12) {
+                HStack {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundColor(.secondary)
+                        .font(.system(size: 16, weight: .medium))
+                    
+                    TextField("Search genre songs...", text: $searchQuery)
+                        .focused($isSearchFocused)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 16))
+                        .onChange(of: searchQuery) {
+                            fetchSearchResults(for: searchQuery)
+                        }
+                    
+                    if !searchQuery.isEmpty {
+                        Button(action: clearSearch) {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(.secondary)
+                                .font(.system(size: 16, weight: .medium))
+                        }
+                        .buttonStyle(.plain)
+                        .transition(.opacity.combined(with: .scale))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color(.systemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(isSearchFocused ? Color.accentColor : Color(.separator), lineWidth: 1)
+                )
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.vertical, 12)
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private func fetchSearchResults(for query: String) {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        if trimmedQuery.isEmpty {
+            searchResults = []
+        } else {
+            searchResults = model.songs.filter {
+                $0.title.localizedCaseInsensitiveContains(trimmedQuery)
+            }
+        }
+    }
+    
+    private func clearSearch() {
+        searchQuery = ""
+        searchResults = []
+        isSearchFocused = false
     }
 }
 
@@ -80,10 +177,13 @@ struct SongRowView: View {
     let onMenuTap: () -> Void
     @State private var isPressed = false
 
+    @Binding var isShowingPlaylistSheet: Bool
+    @Binding var selectedSongs: [Song]
+
     var body: some View {
         HStack(spacing: 16) {
             // Album artwork
-            AlbumArtworkView(song: song)
+            AlbumArtworkView(song: song, artwork: loadAlbumArtForSong(song: song))
             
             // Song information
             VStack(alignment: .leading, spacing: 4) {
@@ -133,49 +233,6 @@ struct SongRowView: View {
             isPressed = pressing
         }
         .contextMenu {
-            ContextMenuView(song: song, server: self.server, connectionPool: self.connectionPool)
-        }
-    }
-}
-
-struct AlbumArtworkView: View {
-    let song: Song
-    
-    var body: some View {
-        ZStack {
-            // Placeholder background
-            RoundedRectangle(cornerRadius: 8)
-                .fill(LinearGradient(
-                    gradient: Gradient(colors: [
-                        Color.gray.opacity(0.3),
-                        Color.gray.opacity(0.1)
-                    ]),
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ))
-                .frame(width: 60, height: 60)
-            
-            // Album artwork
-            loadAlbumArtForSong(song: song)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: 60, height: 60)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.primary.opacity(0.1), lineWidth: 0.5)
-                )
-        }
-        .shadow(color: Color.black.opacity(0.15), radius: 3, x: 0, y: 2)
-    }
-}
-
-struct ContextMenuView: View {
-    let song: Song
-    let server: MPDServer
-    let connectionPool: MPDConnectionPool
-    
-    var body: some View {
             Button(action: {
                 // Play next
             }) {
@@ -193,7 +250,7 @@ struct ContextMenuView: View {
             Divider()
             
             Button(action: {
-                // Add to playlist
+                playlistSelected(song: song)
             }) {
                 Label("Add to Playlist", systemImage: "music.note.list")
             }
@@ -209,6 +266,42 @@ struct ContextMenuView: View {
             }) {
                 Label("Show Artist", systemImage: "person.crop.square")
             }
+        }
+    }
+    
+    private func playlistSelected(song: Song) {
+        selectedSongs = []
+        selectedSongs.append(song)
+        isShowingPlaylistSheet = true
+    }
+}
+
+struct AlbumArtworkView: View {
+    let song: Song
+    let artwork: Image?
+
+    var body: some View {
+        if let image = artwork {
+            VStack {
+                Spacer()
+                image
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 75, height: 75)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                Spacer()
+            }
+        } else {
+            VStack {
+                Spacer()
+                Image("cd-large")
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 75, height: 75)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                Spacer()
+            }
+        }
     }
 }
 
