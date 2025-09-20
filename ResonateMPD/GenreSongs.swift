@@ -25,10 +25,6 @@ struct GenreSongs: View {
         !searchQuery.isEmpty
     }
     
-    private var displayedSongs: [Song] {
-        isSearching ? searchResults : model.songs
-    }
-    
     private var genreCount: Int {
         isSearching ? searchResults.count : model.songs.count
     }
@@ -49,20 +45,36 @@ struct GenreSongs: View {
                 } else {
                     ScrollView {
                         LazyVStack(spacing: 12) {
-                            ForEach(displayedSongs.indices, id: \.self) { index in
-                                SongRowView(
-                                    song: model.songs[index],
-                                    server: server,
-                                    connectionPool: connectionPool,
-                                    onMenuTap: { /* Handle menu action */ },
-                                    isShowingPlaylistSheet: $isShowingPlaylistSheet,
-                                    selectedSongs: $selectedSongs
-                                )
-                                .transition(.asymmetric(
-                                    insertion: .move(edge: .trailing).combined(with: .opacity),
-                                    removal: .move(edge: .leading).combined(with: .opacity)
-                                ))
-                                .animation(.easeInOut(duration: 0.3).delay(Double(index) * 0.05), value: model.songs)
+                            if isSearching {
+                                ForEach(searchResults) { song in
+                                    GenreSongRowView(
+                                        song: song,
+                                        server: server,
+                                        connectionPool: connectionPool,
+                                        onMenuTap: { /* Handle menu action */ },
+                                        isShowingPlaylistSheet: $isShowingPlaylistSheet,
+                                        selectedSongs: $selectedSongs
+                                    )
+                                    .transition(.asymmetric(
+                                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                                        removal: .move(edge: .leading).combined(with: .opacity)
+                                    ))
+                                }
+                            } else {
+                                ForEach(model.songs) { song in
+                                    GenreSongRowView(
+                                        song: song,
+                                        server: server,
+                                        connectionPool: connectionPool,
+                                        onMenuTap: { /* Handle menu action */ },
+                                        isShowingPlaylistSheet: $isShowingPlaylistSheet,
+                                        selectedSongs: $selectedSongs
+                                    )
+                                    .transition(.asymmetric(
+                                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                                        removal: .move(edge: .leading).combined(with: .opacity)
+                                    ))
+                                }
                             }
                         }
                         .padding(.horizontal, 16)
@@ -157,6 +169,7 @@ struct GenreSongs: View {
         if trimmedQuery.isEmpty {
             searchResults = []
         } else {
+            print(trimmedQuery)
             searchResults = model.songs.filter {
                 $0.title.localizedCaseInsensitiveContains(trimmedQuery)
             }
@@ -170,7 +183,7 @@ struct GenreSongs: View {
     }
 }
 
-struct SongRowView: View {
+struct GenreSongRowView: View {
     let song: Song
     let server: MPDServer
     let connectionPool: MPDConnectionPool

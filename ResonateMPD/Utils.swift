@@ -43,18 +43,22 @@ func createAlbumArtDir() {
     do {
         if !FileManager.default.fileExists(atPath: dirURL.relativePath) {
             try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true, attributes: nil)
-            print("Directory created: \(dirURL)")
-        //} else {
-        //    try FileManager.default.contentsOfDirectory(atPath: dirURL.relativePath).forEach {file in
-        //        print(file)
-        //    }
+            print("Album Art Directory created: \(dirURL)")
+        } else {
+            print("Album Art Directory exists: \(dirURL)")
+            var count: Int = 0;
+            try FileManager.default.contentsOfDirectory(atPath: dirURL.relativePath).forEach {file in
+                print(file)
+                count += 1
+            }
+            print("total files: \(count)")
         }
     } catch {
         print("Error creating directory : \(error)")
     }
 }
 
-func loadAlbumArt(album: Album) -> Image? {
+func getAlbumArtFileName(album: Album) -> String {
     var fileName = "\(album.artist)_\(album.name)"
     do {
         let rg = try Regex("[^a-z0-9]").ignoresCase(true)
@@ -62,6 +66,11 @@ func loadAlbumArt(album: Album) -> Image? {
         fileName = "albumart_\(fileName).png"
     } catch {
     }
+    return fileName
+}
+
+func loadAlbumArt(album: Album) -> Image? {
+    let fileName = getAlbumArtFileName(album: album)
     let fileURL = documentsUrl.appendingPathComponent("mpd_album_art").appendingPathComponent(fileName)
     do {
         let imageData = try Data(contentsOf: fileURL)
@@ -148,4 +157,42 @@ func cleanse(_ string: String) -> String {
     } catch {
     }
     return string
+}
+
+func writeAlbumArtToFile(data: Data, filename: String) {
+    let fileURL = documentsUrl.appendingPathComponent("mpd_album_art").appendingPathComponent(filename)
+    do {
+        if !FileManager.default.fileExists(atPath: fileURL.path) {
+             let success = FileManager.default.createFile(atPath: fileURL.path, contents: nil, attributes: nil)
+             if !success {
+                 print("Error creating file at: \(fileURL.path)")
+                 return
+             }
+        }
+        guard let fileHandle = FileHandle(forWritingAtPath: fileURL.path) else {
+            print("Error writing to file at: \(fileURL.path)")
+            return
+        }
+        defer {
+            try? fileHandle.close()
+        }
+        try fileHandle.seekToEnd()
+        try fileHandle.write(contentsOf:data)
+        try fileHandle.synchronize()
+    } catch {
+        print("Error writing to file: \(error)")
+    }
+}
+
+func albumArtFileExists(_ album: Album) -> Bool {
+    var filename = "\(album.artist)_\(album.name)"
+    do {
+        let rg = try Regex("[^a-z0-9]").ignoresCase(true)
+        filename = filename.replacing(rg, with: "_");
+        filename = "albumart_\(filename).png"
+        let fileURL = documentsUrl.appendingPathComponent("mpd_album_art").appendingPathComponent(filename)
+        return FileManager.default.fileExists(atPath: fileURL.path)
+    } catch {
+        return false
+    }
 }

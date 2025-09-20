@@ -15,22 +15,28 @@ struct Playing: View {
     @StateObject private var queueModel = QueueModel()
     @StateObject private var statusModel = StatusModel()
     @State private var sliderValue: Float = 0.0
+    @State private var volumeValue: Float = 0.0
     @State private var isShowingQueue = false
     @State private var timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @State private var isEditingVolume = false
+    @State private var isEditingProgress = false
 
     var body: some View {
         VStack(spacing: 0) {
             headerSection
             
             contentSection
-                .frame(maxHeight: 400)
+                .frame(maxHeight: 450)
             
             Spacer()
             
             progressSection
+            Spacer()
 
             controlsSection
-            
+            Spacer()
+
+            volumeSection
             Spacer()
         }
         .onAppear {
@@ -162,8 +168,34 @@ private extension Playing {
     }
     
     var queueView: some View {
-        List(queueModel.songs, id: \.id) { song in
-            QueueRowView(song: song)
+        List {
+            Section(header: Text("History")) {
+                ForEach(queueModel.history, id: \.id) { song in
+                    QueueRowView(song: song)
+                        .contextMenu {
+                            contextMenuItems(for: song)
+                        }
+
+                }
+            }
+            Section(header: Text("Now Playing")) {
+                if queueModel.current != nil {
+                    QueueRowView(song: queueModel.current!)
+                        .contextMenu {
+                            contextMenuItems(for: queueModel.current!)
+                        }
+
+                }
+            }
+            Section(header: Text("Up Next")) {
+                ForEach(queueModel.upNext, id: \.id) { song in
+                    QueueRowView(song: song)
+                        .contextMenu {
+                            contextMenuItems(for: song)
+                        }
+
+                }
+            }
         }
         .listStyle(.plain)
     }
@@ -197,7 +229,41 @@ private extension Playing {
                 Text(convertTime(statusModel.status?.duration ?? 0))
                     .font(.caption)
                     .foregroundColor(.secondary)
+            } onEditingChanged: { editing in
+                if isEditingProgress && !editing {
+                    let client = RunCommandHandler(connectionPool: connectionPool)
+                    client.seek(sliderValue, listener: RunCommandError())
+                }
+                isEditingProgress = editing
             }
+            .onAppear {
+                UISlider.appearance().setThumbImage(UIImage(systemName: "circle.fill"), for: .normal)
+            }
+        }
+        .padding(.horizontal)
+    }
+    
+    var volumeSection: some View {
+        VStack(spacing: 8) {
+            Slider(
+                value: $volumeValue,
+                in: 0...100
+            ) {
+                // Action when editing ends
+            } minimumValueLabel: {
+                Image(systemName: "volume.1.fill")
+                    .foregroundColor(.secondary)
+            } maximumValueLabel: {
+                Image(systemName: "volume.3.fill")
+                    .foregroundColor(.secondary)
+            } onEditingChanged: { editing in
+                if isEditingVolume && !editing {
+                    let client = RunCommandHandler(connectionPool: connectionPool)
+                    client.setVolume(Int(volumeValue), listener: RunCommandError())
+                }
+                isEditingVolume = editing
+            }
+            .controlSize(.small)
         }
         .padding(.horizontal)
     }
@@ -209,11 +275,40 @@ private extension Playing {
             ControlButton(icon: "stop.fill", action: runStop)
             PlayPauseButton(isPlaying: statusModel.status?.state == "play", action: runPlayPause)
             ControlButton(icon: "forward.fill", action: runNext)
-            MoreMenu(server: server, connectionPool: connectionPool, queueModel: queueModel)
+            MoreMenu(server: server, connectionPool: connectionPool, queueModel: queueModel, statusModel: statusModel)
             Spacer()
         }
         .padding(.horizontal)
     }
+    
+    @ViewBuilder
+    private func contextMenuItems(for song: Song) -> some View {
+        Button {
+            let client = QueueCommandHandler(connectionPool: connectionPool)
+            client.delete(song.qid)
+            Task {
+                await queueModel.fetchQueue(playlistname: nil)
+            }
+        } label: {
+            Label("Delete", systemImage: "trash")
+        }
+        
+        Button {
+        } label: {
+            Label("Move Up", systemImage: "arrow.up")
+        }
+                
+        Button {
+        } label: {
+            Label("Move Down", systemImage: "arrow.down")
+        }
+        
+        Button {
+        } label: {
+            Label("Move After Current", systemImage: "arrow.down.to.line")
+        }
+    }
+
 }
 
 // MARK: - Supporting Views
@@ -248,6 +343,16 @@ private struct QueueRowView: View {
                     .lineLimit(1)
                 
                 Text("by \(song.artist)")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                
+                Text("Album: \(song.album)")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                
+                Text("Time: \(convertTime(song.duration))")
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                     .lineLimit(1)
@@ -375,11 +480,12 @@ private struct MoreMenu: View {
     let server: MPDServer
     let connectionPool: MPDConnectionPool
     let queueModel: QueueModel
+    let statusModel: StatusModel
     
     var body: some View {
         Menu {
             Button {
-                // Handle random playlist
+                randomQueue()
             } label: {
                 Label("Random Playlist", systemImage: "shuffle")
             }
@@ -416,6 +522,12 @@ private struct MoreMenu: View {
             await queueModel.fetchQueue(playlistname: nil)
         }
     }
+    
+    private func randomQueue() {
+        Task {
+            await queueModel.randomQueue(songCount: statusModel.status?.songCount ?? 1000)
+        }
+    }
 }
 
 // MARK: - Actions
@@ -442,7 +554,13 @@ private extension Playing {
         if server.host.isEmpty { return }
         Task {
             await statusModel.getStatus()
-            sliderValue = statusModel.status?.elapsed ?? 0
+            queueModel.setCurrent(currentPosition: statusModel.status?.currentSong.position ?? -1, currentId: statusModel.status?.currentSong.qid ?? -1)
+            if !isEditingVolume {
+                volumeValue = Float(statusModel.status?.volume ?? 0)
+            }
+            if !isEditingProgress {
+                sliderValue = statusModel.status?.elapsed ?? 0
+            }
         }
     }
     
@@ -487,12 +605,35 @@ private extension Playing {
 }
 
 // MARK: - Models
-class QueueModel: ObservableObject, QueueListener {
-    @Published var songs: [Song] = []
+class QueueModel: ObservableObject, QueueListener, CommandListener {
+    @Published var history: ArraySlice<Song> = []
+    @Published var current: Song?
+    @Published var upNext: ArraySlice<Song> = []
+
+    var songs: [Song] = []
     private var server: MPDServer?
+    private var currentPosition: Int = -1
+    private var currentId: Int = -1
     
     func setServer(server: MPDServer) {
         self.server = server
+    }
+    
+    func setCurrent(currentPosition: Int, currentId: Int) {
+        self.currentPosition = currentPosition
+        self.currentId = currentId
+        if songs.isEmpty { return }
+        history = []
+        upNext = songs[0...]
+        if currentPosition != -1 {
+            current = songs[currentPosition]
+            upNext = songs[(currentPosition + 1)...]
+            if currentPosition > 0 {
+                history = songs[0..<currentPosition]
+            }
+        } else {
+            current = nil
+        }
     }
     
     var connectionPool: MPDConnectionPool? = nil
@@ -518,14 +659,45 @@ class QueueModel: ObservableObject, QueueListener {
     }
 
     func onQueueReceived(_ songs: [Song]) {
+        print("onQueueReceived song count: \(songs.count)")
         Task { @MainActor in
             self.songs = songs
+            history = []
+            upNext = songs[0...]
+
+            if currentPosition != -1 {
+                current = songs[currentPosition]
+                upNext = songs[(currentPosition + 1)...]
+                if currentPosition > 0 {
+                    history = songs[0..<currentPosition]
+                }
+            }
         }
     }
     
     func onError(_ error: String) {
         Task { @MainActor in
             ErrorModel.shared.showError(error)
+        }
+    }
+    
+    func randomQueue(songCount: Int) async {
+        guard let connectionPool = connectionPool else {
+            await ErrorModel.shared.showError("MPD Connection Pool not set")
+            return
+        }
+
+        let client = RandomQueueHandler(connectionPool: connectionPool)
+        print("Generating random queue...")
+
+        client.generate(size: 50, songCount: songCount, listener: self)
+    }
+    
+    func onComplete() {
+        print("Random queue generated")
+        Task {
+            print("Fettching queue")
+            await fetchQueue(playlistname: nil)
         }
     }
 }
@@ -563,7 +735,6 @@ class StatusModel: ObservableObject, StatusListener {
 
     func onStatus(_ status: Status) {
         Task { @MainActor in
-            //print(status.title)
             self.status = status
         }
     }

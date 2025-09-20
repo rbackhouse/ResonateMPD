@@ -21,6 +21,10 @@ struct Albums: View {
     var isSearching: Bool {
         return !searchQuery.isEmpty
     }
+    
+    private var displayedAlbums: [Album] {
+        isSearching ? searchResults : albumsModel.albums
+    }
 
     private func fetchSearchResults(for query: String) {
         withAnimation(.easeInOut(duration: 0.3)) {
@@ -115,38 +119,42 @@ struct Albums: View {
                 }
                 .padding(.bottom, 12)
                 
-                // Enhanced List
-                List {
-                    if isSearching {
-                        ForEach(searchResults) { album in
-                            NavigationLink(destination: Songs(
-                                artist: Artist(id: UUID(), name: album.artist, tags: []),
-                                album: album,
-                                server: server,
-                                connectionPool: connectionPool
-                            )) {
-                                EnhancedAlbumCell(album: album, artwork: loadAlbumArt(album: album), searchQuery: searchQuery)
+                if displayedAlbums.isEmpty {
+                    emptyStateView
+                } else {
+                    // Enhanced List
+                    List {
+                        if isSearching {
+                            ForEach(searchResults) { album in
+                                NavigationLink(destination: Songs(
+                                    artist: Artist(id: UUID(), name: album.artist, tags: []),
+                                    album: album,
+                                    server: server,
+                                    connectionPool: connectionPool
+                                )) {
+                                    EnhancedAlbumCell(album: album, artwork: loadAlbumArt(album: album), searchQuery: searchQuery)
+                                }
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
                             }
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                        }
-                    } else {
-                        ForEach(albumsModel.albums) { album in
-                            NavigationLink(destination: Songs(
-                                artist: Artist(id: UUID(), name: album.artist, tags: []),
-                                album: album,
-                                server: server,
-                                connectionPool: connectionPool
-                            )) {
-                                EnhancedAlbumCell(album: album, artwork: loadAlbumArt(album: album))
+                        } else {
+                            ForEach(albumsModel.albums) { album in
+                                NavigationLink(destination: Songs(
+                                    artist: Artist(id: UUID(), name: album.artist, tags: []),
+                                    album: album,
+                                    server: server,
+                                    connectionPool: connectionPool
+                                )) {
+                                    EnhancedAlbumCell(album: album, artwork: loadAlbumArt(album: album))
+                                }
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
                             }
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
                         }
                     }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
             }
         }
         .onChange(of: isSearchFocused) { _, newValue in
@@ -166,6 +174,39 @@ struct Albums: View {
         }
     }
     
+    @ViewBuilder
+    private var emptyStateView: some View {
+        VStack(spacing: 16) {
+            Image(systemName: isSearching ? "magnifyingglass" : "person.2")
+                .font(.system(size: 48, weight: .light))
+                .foregroundColor(.secondary)
+            
+            VStack(spacing: 8) {
+                Text(isSearching ? "No Results Found" : "No Albums")
+                    .font(.title2)
+                    .fontWeight(.semibold)
+                    .foregroundColor(.primary)
+                
+                Text(isSearching ? "Try adjusting your search terms" : "Connect to your music library to see albums")
+                    .font(.body)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            
+            if !isSearching {
+                Button("Refresh") {
+                    Task {
+                        await albumsModel.fetchAlbums()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(40)
+    }
+
     private func clearSearch() {
         searchQuery = ""
         searchResults = []

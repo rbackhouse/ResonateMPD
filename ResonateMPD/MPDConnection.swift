@@ -64,7 +64,9 @@ class MPDConnection {
     }
     
     func writeMessage(_ message: String) throws {
-        //print("Write Message: \(message)")
+        if message.last != "\n" {
+            print("missing newline in Message: \(message)")
+        }
         var buffer = self.channel.allocator.buffer(capacity: message.utf8.count)
         buffer.writeString(message)
         let _ = self.channel.writeAndFlush(buffer)
@@ -86,7 +88,6 @@ final class MPDMsgHandler: ChannelInboundHandler {
     func findInit() -> Bool {
         let data = String(bytes: self.buffer, encoding: String.Encoding.utf8)
         let response = data ?? ""
-        print(response)
         return response.hasPrefix("OK MPD")
     }
     

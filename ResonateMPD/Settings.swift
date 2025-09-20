@@ -12,9 +12,8 @@ struct Settings: View {
     @Binding var connectionPool: MPDConnectionPool
 
     @Binding var isShowingSheet: Bool
-    @State var shuffleOn: Bool = true
-    @State var repeatOn: Bool = true
-    @State var randomByTypeOn: Bool = true
+    @StateObject private var settingsModel = SettingsModel()
+    @State var isShowingAlbumArtSheet = false
 
     var body: some View {
         headerView
@@ -22,21 +21,114 @@ struct Settings: View {
             Form {
                 Group {
                     Section(header: Text("MPD Configuration"), content: {
-                        Toggle(isOn: $shuffleOn) {
-                            Text("Shuffle")
+                        Toggle(isOn: Binding(
+                            get: { settingsModel.settings.randomMode },
+                            set: { newValue in withAnimation {
+                                let client = SettingsCommandHandler(connectionPool: connectionPool)
+                                client.setRandom(value: newValue)
+                                settingsModel.settings.randomMode = newValue
+                            }}
+                        )) {
+                            Text("Random")
                         }
-                        Toggle(isOn: $repeatOn) {
+                        Toggle(isOn: Binding(
+                            get: {settingsModel.settings.repeatMode},
+                            set: { newValue in withAnimation {
+                                let client = SettingsCommandHandler(connectionPool: connectionPool)
+                                client.setRepeat(value: newValue)
+                                settingsModel.settings.repeatMode = newValue
+                            }}
+                        )) {
                             Text("Repeat")
                         }
-                    })
-                    Section(header: Text("General Options"), content: {
-                        Toggle(isOn: $randomByTypeOn) {
-                            Text("Random Playlist by Type")
+                        Picker("Single", selection:Binding(
+                            get: { settingsModel.settings.singleMode },
+                            set: { newValue in withAnimation {
+                                let client = SettingsCommandHandler(connectionPool: connectionPool)
+                                client.setSingle(value: newValue)
+                                settingsModel.settings.singleMode = newValue
+                            }}
+                        )) {
+                            Text("Off").tag(SingleMode.off)
+                            Text("On").tag(SingleMode.on)
+                            Text("Oneshot").tag(SingleMode.oneshot)
                         }
+                        Picker("Consume", selection: Binding(
+                            get: { settingsModel.settings.consumeMode },
+                            set: { newValue in withAnimation {
+                                let client = SettingsCommandHandler(connectionPool: connectionPool)
+                                client.setConsume(value: newValue)
+                                settingsModel.settings.consumeMode = newValue
+                            }}
+                        )) {
+                            Text("Off").tag(ConsumeMode.off)
+                            Text("On").tag(ConsumeMode.on)
+                            Text("Oneshot").tag(ConsumeMode.oneshot)
+                        }
+                        Picker("Replay Gain", selection: Binding(
+                            get: { settingsModel.settings.replayGainMode },
+                            set: { newValue in withAnimation {
+                                let client = SettingsCommandHandler(connectionPool: connectionPool)
+                                client.setReplayGain(value: newValue)
+                                settingsModel.settings.replayGainMode = newValue
+                            }}
+                        )) {
+                            Text("Off").tag(ReplayGain.off)
+                            Text("Track").tag(ReplayGain.track)
+                            Text("Album").tag(ReplayGain.album)
+                            Text("Auto").tag(ReplayGain.auto)
+                        }
+                        Stepper(
+                            value: Binding(
+                                get: { settingsModel.settings.crossfade },
+                                set: { newValue in withAnimation {
+                                    let client = SettingsCommandHandler(connectionPool: connectionPool)
+                                    client.setCrossFade(value: newValue)
+                                    settingsModel.settings.crossfade = newValue
+                                }}
+                            ),
+                            in: 1...20,
+                            step: 1
+                        ) {
+                            Text("Cross Fade: \(settingsModel.settings.crossfade)")
+                        }
+                        Button("Update Database") {
+                            let client = SettingsCommandHandler(connectionPool: connectionPool)
+                            client.updateDatabase()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                        .transition(.opacity.combined(with: .scale))
+                        Button("Album Art") {
+                            isShowingAlbumArtSheet = true
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                        .transition(.opacity.combined(with: .scale))
+
                     })
                 }
             }
         }
+        .onAppear {
+            settingsModel.setServer(server: self.server)
+            settingsModel.setConnectionPool(connectionPool: self.connectionPool)
+            Task {
+                await settingsModel.fetchSettings()
+            }
+        }
+        .onChange(of: server) {
+            settingsModel.setServer(server: self.server)
+            settingsModel.setConnectionPool(connectionPool: self.connectionPool)
+            Task {
+                await settingsModel.fetchSettings()
+            }
+        }
+        .sheet(isPresented: $isShowingAlbumArtSheet) {
+            AlbumArtSheet(server: self.server, connectionPool: self.connectionPool)
+                .presentationDragIndicator(.visible)
+        }
+
     }
     
     private var headerView: some View {
@@ -103,5 +195,38 @@ struct Settings: View {
 
     private func showConnectionsSheet() {
         isShowingSheet = true
+    }
+}
+
+class SettingsModel: ObservableObject, SettingsListener {
+    var server: MPDServer? = nil
+    var connectionPool: MPDConnectionPool? = nil
+    @Published var settings = MPDSettings(id: UUID(), repeatMode: false, randomMode: false, singleMode: SingleMode.off, consumeMode: ConsumeMode.off, crossfade: 0, replayGainMode: ReplayGain.off)
+    
+    func setServer(server: MPDServer) {
+        self.server = server
+    }
+    
+    func setConnectionPool(connectionPool: MPDConnectionPool) {
+        self.connectionPool = connectionPool
+    }
+    
+    func fetchSettings() async {
+        guard let connectionPool = connectionPool else { return }
+        let client = GetSettingsHandler(connectionPool: connectionPool)
+        client.getSettings(listener: self)
+    }
+
+    func onSettings(settings: MPDSettings) {
+        Task { @MainActor in
+            self.settings = settings
+            print("loaded settings")
+        }
+    }
+    
+    func onError(_ error: String) {
+        Task { @MainActor in
+            ErrorModel.shared.showError(error)
+        }
     }
 }

@@ -58,7 +58,7 @@ struct Songs: View {
                         LazyVStack(spacing: 8) {
                             ForEach(model.songs.indices, id: \.self) { index in
                                 let song = model.songs[index]
-                                GenreSongRowView(song: song, index: index + 1)
+                                SongRowView(song: song, index: index + 1)
                                     .onAppear {
                                         withAnimation(.easeInOut(duration: 0.3).delay(Double(index) * 0.05)) {
                                             // Trigger any appearance animations
@@ -262,6 +262,21 @@ struct Songs: View {
         } label: {
             Label("Play Now", systemImage: "play.circle.fill")
         }
+        
+        Button {
+            Task {
+                await albumArt(uri: song.file)
+            }
+        } label: {
+            Label("Load AlbumArt", systemImage: "theatermask.and.paintbrush.fill")
+        }
+
+    }
+    
+    private func albumArt(uri: String) async {
+        let model = AlbumArtModel()
+        model.setServer(server: self.server)
+        model.loadSingle(uri: uri, album: self.album)
     }
     
     private func queueSelected() {
@@ -287,7 +302,7 @@ struct Songs: View {
 
 // MARK: - Supporting Views
 
-struct GenreSongRowView: View {
+struct SongRowView: View {
     let song: Song
     let index: Int
     @State private var isPressed = false

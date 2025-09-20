@@ -266,7 +266,7 @@ struct FilesView: View {
         Button {
             //let client = AddSongsToQueue(host: self.server.host, port: self.server.port)
             let client = AddSongsToQueueHandler(connectionPool: self.connectionPool)
-            let song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: file.file, b64file: file.b64file, album:"", qid: 0, position: 0, name: "")
+            let song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: file.file, b64file: file.b64file, album:"", qid: 0, position: 0)
             client.addSongs(songs: [song])
         } label: {
             Label("Add to Queue", systemImage: "plus.circle")
@@ -274,7 +274,7 @@ struct FilesView: View {
         
         Button {
             selectedSongs = []
-            let song = Song(id: UUID(), title: file.title, track: 0, time: 0, duration: 0, artist: file.artist, albumArtist: "", file: file.file, b64file: file.b64file, album:file.album, qid: 0, position: 0, name: "")
+            let song = Song(id: UUID(), title: file.title, track: 0, time: 0, duration: 0, artist: file.artist, albumArtist: "", file: file.file, b64file: file.b64file, album:file.album, qid: 0, position: 0)
             selectedSongs.append(song)
             isShowingPlaylistSheet = true
         } label: {

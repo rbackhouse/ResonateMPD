@@ -47,11 +47,11 @@ class PoolListener: MPDListener {
     }
     
     func onInit(version: String) {
-        let suffix = version.suffix(7)
-        let split = suffix.split(separator: ".")
-        let majorVersion = Int(split[1])
-        let minorVersion = Int(split[2])
-        print("Connected to MPD \(majorVersion ?? 0).\(minorVersion ?? 0)")
+        let vsplit = version.split(separator: " ")
+        let split = vsplit[2].split(separator: ".")
+        majorVersion = Int(split[1]) ?? 0
+        minorVersion = Int(split[2]) ?? 0
+        print("Connected to MPD \(majorVersion).\(minorVersion)")
     }
     
     func onStateChange(msg: String) {}
@@ -249,9 +249,11 @@ class GetAllAlbumsHandler : MPDPooledClient {
             } else if line.hasPrefix(Prefixes.ALBUM_PREFIX_NO_SPACE) {
                 var name = String(line.dropFirst(Prefixes.ALBUM_PREFIX_NO_SPACE.count))
                 name = name.trim()
-                album.name = name
-                album.artist = currentArtist
-                albums.append(album)
+                if !name.isEmpty {
+                    album.name = name
+                    album.artist = currentArtist
+                    albums.append(album)
+                }
             }
         }
         if self.sortByArtist {
@@ -393,30 +395,28 @@ class GetSongsForAlbumHandler: MPDPooledClient {
     override func onResponse(data: String) {
         var songs: [Song] = []
         let lines = data.split(whereSeparator: \.isNewline)
-        var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
+        var i: Int = -1
         for line in lines {
-            print(line)
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
-                song.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
+                songs[i].title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
-                song.artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
+                songs[i].artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUMARTIST_PREFIX) {
-                song.albumArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
+                songs[i].albumArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.TRACK_PREFIX) {
-                let track = String(line.dropFirst(Prefixes.TRACK_PREFIX.count))
-                if let intValue = Int(track) {
-                    song.track = intValue
+                if let intValue = Int(String(line.dropFirst(Prefixes.TRACK_PREFIX.count))) {
+                    songs[i].track = intValue
                 }
             } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
+                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
                 song.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
                 song.b64file = toBase64(song.file)
-            } else if line.hasPrefix(Prefixes.DURATION_PREFIX) {
-                let duration = String(line.dropFirst(Prefixes.DURATION_PREFIX.count))
-                if let value = Float(duration) {
-                    song.duration = value
-                }
                 songs.append(song)
-                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
+                i += 1
+            } else if line.hasPrefix(Prefixes.DURATION_PREFIX) {
+                if let value = Float(String(line.dropFirst(Prefixes.DURATION_PREFIX.count))) {
+                    songs[i].duration = value
+                }
             }
         }
         
@@ -453,7 +453,7 @@ class GetQueueHandler: MPDPooledClient {
     override func onResponse(data: String) {
         var songs: [Song] = []
         let lines = data.split(whereSeparator: \.isNewline)
-        var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
+        var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
         for line in lines {
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
                 song.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
@@ -476,7 +476,7 @@ class GetQueueHandler: MPDPooledClient {
                 }
                 if self.playlistname != nil {
                     songs.append(song)
-                    song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
+                    song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
                 }
             } else if (line.hasPrefix(Prefixes.TIME_PREFIX)) {
                 let time = String(line.dropFirst(Prefixes.TIME_PREFIX.count))
@@ -489,14 +489,12 @@ class GetQueueHandler: MPDPooledClient {
                     song.qid = intValue
                 }
                 songs.append(song)
-                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
+                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
             } else if (line.hasPrefix(Prefixes.POS_PREFIX)) {
                 let pos = String(line.dropFirst(Prefixes.POS_PREFIX.count))
                 if let intValue = Int(pos) {
                     song.position = intValue
                 }
-            } else if (line.hasPrefix(Prefixes.NAME_PREFIX)) {
-                song.name = String(line.dropFirst(Prefixes.NAME_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUM_PREFIX) {
                 var name = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
                 name = name.trim()
@@ -527,6 +525,7 @@ class GetStatusHandler: MPDPooledClient {
             command += "status\n"
             command += "currentsong\n"
             command += "replay_gain_status\n"
+            command += "stats\n"
             command += "command_list_end\n"
 
             try self.connection!.runCommand(self, cmd: command)
@@ -537,7 +536,7 @@ class GetStatusHandler: MPDPooledClient {
     
     override func onResponse(data: String) {
         let lines = data.split(whereSeparator: \.isNewline)
-        var currentSong = CurrentSong(name: "", date: "", file: "", b64file: "")
+        let currentSong = CurrentSong(qid: -1, position: -1)
         var status = Status(
             currentSong: currentSong,
             title: "",
@@ -549,7 +548,8 @@ class GetStatusHandler: MPDPooledClient {
             time: 0,
             duration: 0,
             elapsed: 0,
-            volume: 0)
+            volume: 0,
+            songCount: 0)
         for line in lines {
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
                 status.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
@@ -565,13 +565,6 @@ class GetStatusHandler: MPDPooledClient {
                 status.bitrate = String(line.dropFirst(Prefixes.BITRATE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.STATE_PREFIX) {
                 status.state = String(line.dropFirst(Prefixes.STATE_PREFIX.count))
-            } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
-                currentSong.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
-                currentSong.b64file = toBase64(currentSong.file)
-            } else if line.hasPrefix(Prefixes.NAME_PREFIX) {
-                currentSong.name = String(line.dropFirst(Prefixes.NAME_PREFIX.count))
-            } else if line.hasPrefix(Prefixes.DATE_PREFIX) {
-                currentSong.date = String(line.dropFirst(Prefixes.DATE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.DURATION_PREFIX) {
                 let duration = String(line.dropFirst(Prefixes.DURATION_PREFIX.count))
                 if let value = Float(duration) {
@@ -592,6 +585,21 @@ class GetStatusHandler: MPDPooledClient {
                 if let intValue = Int(volume) {
                     status.volume = intValue
                 }
+            } else if (line.hasPrefix(Prefixes.ID_PREFIX)) {
+                let qid = String(line.dropFirst(Prefixes.ID_PREFIX.count))
+                if let intValue = Int(qid) {
+                    status.currentSong.qid = intValue
+                }
+            } else if (line.hasPrefix(Prefixes.POS_PREFIX)) {
+                let pos = String(line.dropFirst(Prefixes.POS_PREFIX.count))
+                if let intValue = Int(pos) {
+                    status.currentSong.position = intValue
+                }
+            } else if (line.hasPrefix(Prefixes.SONGS_PREFIX)) {
+                let songcount = String(line.dropFirst(Prefixes.SONGS_PREFIX.count))
+                if let intValue = Int(songcount) {
+                    status.songCount = intValue
+                }
             }
         }
         self.listener?.onStatus(status)
@@ -604,10 +612,23 @@ class GetStatusHandler: MPDPooledClient {
     }
 }
 
+enum MPDCommand {
+    case play
+    case playid
+    case pause
+    case stop
+    case previous
+    case next
+    case setVolume
+    case clear
+    case seek
+}
+
 class RunCommandHandler: MPDPooledClient {
     var connection: MPDPooledConnection?
     var songId: Int?
     var volume: Int?
+    var position: Float?
     var command: MPDCommand?
     var listener: ErrorListener?
 
@@ -632,6 +653,8 @@ class RunCommandHandler: MPDPooledClient {
                 command += "setvol \(self.volume!)\n"
             case .clear:
                 command += "clear\n"
+            case .seek:
+                command += "seekcur \(self.position!)\n"
             }
 
             try self.connection!.runCommand(self, cmd: command)
@@ -689,7 +712,14 @@ class RunCommandHandler: MPDPooledClient {
         self.listener = listener
         self.initConnection()
     }
-    
+
+    func seek(_ position: Float, listener: ErrorListener?) {
+        self.position = position
+        self.command = .seek
+        self.listener = listener
+        self.initConnection()
+    }
+
     override func onResponse(data: String) {
         let lines = data.split(whereSeparator: \.isNewline)
 
@@ -787,38 +817,37 @@ class SearchDBHandler: MPDPooledClient {
     override func onResponse(data: String) {
         var songs: [Song] = []
         let lines = data.split(whereSeparator: \.isNewline)
-        var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
-
+        var i: Int = -1
+        
         for line in lines {
-            print(line)
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
-                song.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
+                songs[i].title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
-                song.artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
+                songs[i].artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUMARTIST_PREFIX) {
-                song.albumArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
+                songs[i].albumArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUM_PREFIX) {
-                song.album = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
+                songs[i].album = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
             } else if line.hasPrefix(Prefixes.TRACK_PREFIX) {
                 let track = String(line.dropFirst(Prefixes.TRACK_PREFIX.count))
                 if let intValue = Int(track) {
-                    song.track = intValue
+                    songs[i].track = intValue
                 }
             } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
+                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
                 song.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
                 song.b64file = toBase64(song.file)
+                songs.append(song)
+                i += 1
             } else if line.hasPrefix(Prefixes.DURATION_PREFIX) {
                 let duration = String(line.dropFirst(Prefixes.DURATION_PREFIX.count))
                 if let value = Float(duration) {
-                    song.duration = value
+                    songs[i].duration = value
                 }
-                songs.append(song)
-                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
-
             } else if (line.hasPrefix(Prefixes.TIME_PREFIX)) {
                 let time = String(line.dropFirst(Prefixes.TIME_PREFIX.count))
                 if let intValue = Int(time) {
-                    song.time = intValue
+                    songs[i].time = intValue
                 }
             }
         }
@@ -893,6 +922,13 @@ class ListFilesHandler: MPDPooledClient {
         self.listener?.onError(err)
         self.connectionPool.release(connection: self.connection!)
     }
+}
+
+enum PLCommand {
+    case delete
+    case move
+    case remove
+    case play
 }
 
 class PlaylistCommandHandler: MPDPooledClient {
@@ -1033,35 +1069,37 @@ class GetSongsForGenreHandler: MPDPooledClient {
     override func onResponse(data: String) {
         var songs: [Song] = []
         let lines = data.split(whereSeparator: \.isNewline)
-        var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
+        var i:Int = -1
+        
         for line in lines {
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
-                song.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
+                songs[i].title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
-                song.artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
+                songs[i].artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUMARTIST_PREFIX) {
-                song.albumArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
+                songs[i].albumArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUM_PREFIX) {
-                song.album = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
+                songs[i].album = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
             } else if line.hasPrefix(Prefixes.TRACK_PREFIX) {
                 let track = String(line.dropFirst(Prefixes.TRACK_PREFIX.count))
                 if let intValue = Int(track) {
-                    song.track = intValue
+                    songs[i].track = intValue
                 }
             } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
+                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
                 song.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
                 song.b64file = toBase64(song.file)
+                songs.append(song)
+                i += 1
             } else if line.hasPrefix(Prefixes.DURATION_PREFIX) {
                 let duration = String(line.dropFirst(Prefixes.DURATION_PREFIX.count))
                 if let value = Float(duration) {
-                    song.duration = value
+                    songs[i].duration = value
                 }
-                songs.append(song)
-                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
             } else if line.hasPrefix(Prefixes.TIME_PREFIX) {
                 let time = String(line.dropFirst(Prefixes.TIME_PREFIX.count))
                 if let value = Int(time) {
-                    song.time = value
+                    songs[i].time = value
                 }
             }
         }
@@ -1072,6 +1110,347 @@ class GetSongsForGenreHandler: MPDPooledClient {
     
     override func onError(err: String) {
         self.listener?.onError(err)
+        self.connectionPool.release(connection: self.connection!)
+    }
+}
+
+enum QueueCommand {
+    case delete
+    case move
+}
+
+class QueueCommandHandler: MPDPooledClient {
+    var connection: MPDPooledConnection?
+    var id: Int = 0
+    var to: Int = 0
+    var command: QueueCommand?
+ 
+    func initConnection() {
+        do {
+            self.connection = try connectionPool.getConnection()
+            var command: String = ""
+            switch self.command! {
+            case .move:
+                command += "moveid \(self.id) \(self.to)\n"
+            case .delete:
+                command += "deleteid \(self.id)\n"
+            }
+            try self.connection!.runCommand(self, cmd: command)
+        } catch {
+        }
+    }
+    
+    func move(_ id: Int, to: Int) {
+        self.id = id
+        self.to = to
+        self.command = .move
+        self.initConnection()
+    }
+    
+    func delete(_ id: Int) {
+        self.id = id
+        self.command = .delete
+        self.initConnection()
+    }
+    
+    override func onResponse(data: String) {
+        let lines = data.split(whereSeparator: \.isNewline)
+
+        for _ in lines {}
+        self.connectionPool.release(connection: self.connection!)
+    }
+    
+    override func onError(err: String) {
+        self.connectionPool.release(connection: self.connection!)
+    }
+}
+
+class RandomQueueHandler: MPDPooledClient {
+    var listener: CommandListener?
+    var connection: MPDPooledConnection?
+    var count = 0
+
+    func generate(size: Int, songCount: Int, listener: CommandListener?) {
+        self.listener = listener
+        do {
+            self.connection = try connectionPool.getConnection()
+            let count = 0...size
+            var command: String = "command_list_begin\n"
+
+            for _ in count {
+                var random = Float.random(in: 0.0..<1.0)
+                random = random * Float(songCount-1)
+                let index = Int(floor(random))+1
+                let indexstr = "\(index):\(index+1)"
+                command += "search title \"\" window \(indexstr)\n";
+            }
+            command += "command_list_end\n"
+
+            try self.connection!.runCommand(self, cmd: command)
+        } catch {
+        }
+    }
+
+    override func onResponse(data: String) {
+        let lines = data.split(whereSeparator: \.isNewline)
+        var run: Bool = false
+        var command: String = "command_list_begin\n"
+        command += "clear\n";
+        for line in lines {
+            if line.hasPrefix(Prefixes.FILE_PREFIX) {
+                run = true
+                let file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
+                command += "add \"\(file)\"\n";
+            } else if line == "OK" {
+                count += 1
+                print("count: \(count)")
+                if count > 1 {
+                    self.listener?.onComplete()
+                }
+            }
+        }
+        command += "command_list_end\n"
+        if (run) {
+            do {
+                try self.connection!.runCommand(self, cmd: command)
+            } catch {
+            }
+        }
+        self.connectionPool.release(connection: self.connection!)
+    }
+    
+    override func onError(err: String) {
+        print("Random Queue error: \(err)")
+        self.listener?.onError(err)
+        self.connectionPool.release(connection: self.connection!)
+    }
+}
+
+class GetSettingsHandler: MPDPooledClient {
+    var listener: SettingsListener?
+    var connection: MPDPooledConnection?
+    
+    func getSettings(listener: SettingsListener?) {
+        self.listener = listener
+        do {
+            self.connection = try connectionPool.getConnection()
+            var command: String = "command_list_begin\n"
+            command += "status\n";
+            command += "replay_gain_status\n";
+            command += "command_list_end\n";
+            try self.connection!.runCommand(self, cmd: command)
+        } catch {
+        }
+    }
+    
+    override func onResponse(data: String) {
+        var settings = MPDSettings(id: UUID(), repeatMode: false, randomMode: false, singleMode: SingleMode.off, consumeMode: ConsumeMode.off, crossfade: 0, replayGainMode: ReplayGain.off)
+        
+        let lines = data.split(whereSeparator: \.isNewline)
+        for line in lines {
+            if line.hasPrefix(Prefixes.REPLAY_GAIN_MODE) {
+                let replayGain = String(line.dropFirst(Prefixes.REPLAY_GAIN_MODE.count))
+                switch replayGain {
+                case "off":
+                    settings.replayGainMode = .off
+                case "track":
+                    settings.replayGainMode = .track
+                case "album":
+                    settings.replayGainMode = .album
+                case "auto":
+                    settings.replayGainMode = .auto
+                default:
+                    settings.replayGainMode = .off
+                }
+            } else if line.hasPrefix(Prefixes.REPEAT_PREFIX) {
+                let repeatMode = String(line.dropFirst(Prefixes.REPEAT_PREFIX.count))
+                switch repeatMode {
+                case "0":
+                    settings.repeatMode = false
+                case "1":
+                    settings.repeatMode = true
+                default:
+                    settings.repeatMode = false
+                }
+            } else if line.hasPrefix(Prefixes.CONSUME_PREFIX) {
+                let consumeMode = String(line.dropFirst(Prefixes.CONSUME_PREFIX.count))
+                switch consumeMode {
+                case "0":
+                    settings.consumeMode = .off
+                case "1":
+                    settings.consumeMode = .on
+                case "oneshot":
+                    settings.consumeMode = .oneshot
+                default:
+                    settings.consumeMode = .off
+                }
+            } else if line.hasPrefix(Prefixes.CROSS_FADE_PREFIX) {
+                let crossfade = String(line.dropFirst(Prefixes.CROSS_FADE_PREFIX.count))
+                if let value = Int(crossfade) {
+                    settings.crossfade = value
+                }
+            } else if line.hasPrefix(Prefixes.SINGLE_PREFIX) {
+                let singleMode = String(line.dropFirst(Prefixes.SINGLE_PREFIX.count))
+                switch singleMode {
+                case "0":
+                    settings.singleMode = .off
+                case "1":
+                    settings.singleMode = .on
+                case "oneshot":
+                    settings.singleMode = .oneshot
+                default:
+                    settings.singleMode = .off
+                }
+            } else if line.hasPrefix(Prefixes.RANDOM_PREFIX) {
+                let random = String(line.dropFirst(Prefixes.RANDOM_PREFIX.count))
+                switch random {
+                case "0":
+                    settings.randomMode = false
+                case "1":
+                    settings.randomMode = true
+                default:
+                    settings.randomMode = false
+                }
+            }
+        }
+        listener?.onSettings(settings: settings)
+        self.connectionPool.release(connection: self.connection!)
+    }
+    
+    override func onError(err: String) {
+        self.connectionPool.release(connection: self.connection!)
+    }
+}
+
+class SettingsCommandHandler: MPDPooledClient {
+    var connection: MPDPooledConnection?
+ 
+    func initConnection(command: String) {
+        print("running command \(command)")
+        do {
+            self.connection = try connectionPool.getConnection()
+            try self.connection!.runCommand(self, cmd: command)
+        } catch {
+        }
+    }
+    
+    func setRandom(value: Bool) {
+        self.initConnection(command: value ? "random 1\n" : "random 0\n")
+    }
+    
+    func setRepeat(value: Bool) {
+        self.initConnection(command: value ? "repeat 1\n" : "repeat 0\n")
+    }
+    
+    func setSingle(value: SingleMode) {
+        var command = "single "
+        switch value {
+        case .on:
+            command += "1\n"
+            break
+        case .off:
+            command += "0\n"
+            break
+        case .oneshot:
+            command += "oneshot\n"
+        }
+        self.initConnection(command: command)
+    }
+    
+    func setConsume(value: ConsumeMode) {
+        var command = "consume "
+        switch value {
+        case .on:
+            command += "1\n"
+            break
+        case .off:
+            command += "0\n"
+            break
+        case .oneshot:
+            command += "oneshot\n"
+        }
+        self.initConnection(command: command)
+    }
+
+    func setReplayGain(value: ReplayGain) {
+        var command = "replay_gain_mode "
+        switch value {
+        case .off:
+            command += "off\n"
+            break
+        case .track:
+            command += "track\n"
+            break
+        case .album:
+            command += "album\n"
+            break
+        case .auto:
+            command += "auto\n"
+            break
+        }
+        self.initConnection(command: command)
+    }
+    
+    func setCrossFade(value: Int) {
+        self.initConnection(command: "crossfade \(value)\n")
+    }
+    
+    func updateDatabase() {
+        self.initConnection(command: "update\n")
+    }
+
+    override func onResponse(data: String) {
+        let lines = data.split(whereSeparator: \.isNewline)
+
+        for line in lines {
+            print("settings command result = \(line)")
+        }
+        self.connectionPool.release(connection: self.connection!)
+    }
+    
+    override func onError(err: String) {
+        self.connectionPool.release(connection: self.connection!)
+    }
+}
+
+class GetAlbumsArtistsSongHandler: MPDPooledClient {
+    var listener: AlbumArtistFileListener?
+
+    var connection: MPDPooledConnection?
+
+    func get(listener: AlbumArtistFileListener) {
+        self.listener = listener
+        do {
+            self.connection = try connectionPool.getConnection()
+            let command: String = "search \"(track == \\\"1\\\")\"\n"
+            try self.connection!.runCommand(self, cmd: command)
+        } catch {
+        }
+    }
+    
+    override func onResponse(data: String) {
+        let lines = data.split(whereSeparator: \.isNewline)
+        var details: [(album:Album, uri:String)] = []
+        var i: Int = -1
+        for line in lines {
+            if line.hasPrefix(Prefixes.ALBUM_PREFIX) {
+                let album = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
+                details[i].album.name = album
+            } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
+                let artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
+                details[i].album.artist = artist
+            } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
+                let file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
+                let rec = (album: Album(id: UUID(), name: "", artist: ""), uri:file)
+                details.append(rec)
+                i += 1
+            }
+        }
+        self.listener?.onComplete(details: details)
+        self.connectionPool.release(connection: self.connection!)
+    }
+    
+    override func onError(err: String) {
         self.connectionPool.release(connection: self.connection!)
     }
 }
