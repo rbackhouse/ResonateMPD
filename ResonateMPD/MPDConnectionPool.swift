@@ -266,27 +266,37 @@ final class MPDMsgHandler: ChannelInboundHandler {
     }
 }
 
+private struct WaitingRequest {
+    let promise: EventLoopPromise<MPDConnection>
+    let enqueuedAt: Date
+    let timeoutTask: Scheduled<Void>?
+}
 
-/// Configuration for the connection pool
 struct ConnectionPoolConfiguration {
     let minConnections: Int
     let maxConnections: Int
     let maxIdleTime: TimeInterval
     let connectionTimeout: TimeInterval
     let healthCheckInterval: TimeInterval
-    
+    let acquireTimeout: TimeInterval?
+    let maxWaitingRequests: Int
+
     init(
         minConnections: Int = 1,
         maxConnections: Int = 2,
         maxIdleTime: TimeInterval = 300,
-        connectionTimeout: TimeInterval = 10,
-        healthCheckInterval: TimeInterval = 60
+        connectionTimeout: TimeInterval = 30,
+        healthCheckInterval: TimeInterval = 60,
+        acquireTimeout: TimeInterval? = 30,
+        maxWaitingRequests: Int = 100
     ) {
         self.minConnections = minConnections
         self.maxConnections = maxConnections
         self.maxIdleTime = maxIdleTime
         self.connectionTimeout = connectionTimeout
         self.healthCheckInterval = healthCheckInterval
+        self.acquireTimeout = acquireTimeout
+        self.maxWaitingRequests = maxWaitingRequests
     }
 }
 
@@ -297,8 +307,10 @@ final class MPDConnectionPool {
     private let server: MPDServer
     
     private var availableConnections: [MPDConnection] = []
-    private var connectionCount: Int = 0
     private var busyConnections: Set<ObjectIdentifier> = []
+    private var waitingQueue: [WaitingRequest] = []
+    private var pendingCreations = 0
+
     private let lock = NIOLock()
     private var isShutdown = false
     private var healthCheckTask: RepeatedTask?
@@ -331,66 +343,98 @@ final class MPDConnectionPool {
         
         return allConnected.map { _ in () }
     }
-    
-    /// Acquires a connection from the pool
+
     func acquire() -> EventLoopFuture<MPDConnection> {
+        let eventLoop = eventLoopGroup.next()
+        
         return lock.withLock { () -> EventLoopFuture<MPDConnection> in
             if isShutdown {
-                return eventLoopGroup.next().makeFailedFuture(
-                    ConnPoolError.poolShutdown
-                )
+                return eventLoop.makeFailedFuture(ConnPoolError.poolShutdown)
             }
             
-            while !availableConnections.isEmpty {
-                let pooled = availableConnections.removeFirst()
-                
-                if pooled.channel.isActive && pooled.isHealthy {
-                    pooled.lastUsedAt = Date()
-                    busyConnections.insert(ObjectIdentifier(pooled.channel))
-                    print("acquire use pooled: \(availableConnections.count + busyConnections.count)")
-                    return eventLoopGroup.next().makeSucceededFuture(pooled)
-                } else {
-                    // Connection is dead, close it
-                    _ = pooled.channel.close()
-                }
+            // Try to get an available connection immediately
+            if let channel = tryGetAvailableConnection() {
+                return eventLoop.makeSucceededFuture(channel)
             }
             
-            let totalConnections = availableConnections.count + busyConnections.count
+            // Check if we can create a new connection
+            let totalConnections = availableConnections.count + busyConnections.count + pendingCreations
             if totalConnections < config.maxConnections {
-            //if connectionCount < config.maxConnections {
-                print("acquire create new: \(totalConnections)")
-                return createConnection().flatMap { [weak self] pooled in
+                pendingCreations += 1
+                
+                return createConnection().flatMap { [weak self] pooled -> EventLoopFuture<MPDConnection> in
                     guard let self = self else {
-                        return self!.eventLoopGroup.next().makeFailedFuture(
-                            ConnPoolError.poolShutdown
-                        )
+                        return eventLoop.makeFailedFuture(ConnPoolError.poolShutdown)
                     }
+                    
                     return self.lock.withLock { () -> EventLoopFuture<MPDConnection> in
-                        self.busyConnections.insert(ObjectIdentifier(pooled.channel))
-                        return self.eventLoopGroup.next().makeSucceededFuture(pooled)
+                        self.pendingCreations -= 1
+                        
+                        if pooled.channel.isActive {
+                            self.busyConnections.insert(ObjectIdentifier(pooled.channel))
+                            pooled.lastUsedAt = Date()
+                            return eventLoop.makeSucceededFuture(pooled)
+                        } else {
+                            return eventLoop.makeFailedFuture(ConnPoolError.connectionFailed)
+                        }
                     }
+                }.flatMapError { [weak self] error in
+                    self?.lock.withLock {
+                        self?.pendingCreations -= 1
+                    }
+                    return eventLoop.makeFailedFuture(error)
                 }
             }
-            print("pool exhausted: \(totalConnections)")
-
-            return eventLoopGroup.next().makeFailedFuture(
-                ConnPoolError.poolExhausted
+            
+            // Pool is at max capacity, queue the request
+            if waitingQueue.count >= config.maxWaitingRequests {
+                return eventLoop.makeFailedFuture(ConnPoolError.waitQueueFull)
+            }
+            
+            let promise = eventLoop.makePromise(of: MPDConnection.self)
+            let timeoutTask: Scheduled<Void>?
+            
+            // Set up timeout if configured
+            if let timeout = config.acquireTimeout {
+                timeoutTask = eventLoop.scheduleTask(in: .seconds(Int64(timeout))) { [weak self] in
+                    self?.handleAcquireTimeout(promise: promise)
+                }
+            } else {
+                timeoutTask = nil
+            }
+            
+            let request = WaitingRequest(
+                promise: promise,
+                enqueuedAt: Date(),
+                timeoutTask: timeoutTask
             )
+            waitingQueue.append(request)
+            
+            return promise.futureResult
         }
     }
-    
+
     func getConnection() throws -> MPDConnection {
         let connection = try self.acquire().wait()
         return connection
     }
 
-    /// Releases a connection back to the pool
     func release(connection: MPDConnection) {
-        print("release")
         lock.withLock {
             let id = ObjectIdentifier(connection.channel)
             busyConnections.remove(id)
             
+            // Check if there are waiting requests
+            if !waitingQueue.isEmpty && connection.channel.isActive && !isShutdown {
+                let request = waitingQueue.removeFirst()
+                request.timeoutTask?.cancel()
+                
+                busyConnections.insert(id)
+                request.promise.succeed(connection)
+                return
+            }
+            
+            // No waiting requests, return to available pool
             if connection.channel.isActive && !isShutdown {
                 availableConnections.append(connection)
             } else {
@@ -398,6 +442,7 @@ final class MPDConnectionPool {
             }
         }
     }
+
     
     /// Executes a closure with an acquired connection
     func withConnection<T>(_ closure: @escaping (MPDConnection) -> EventLoopFuture<T>) -> EventLoopFuture<T> {
@@ -418,11 +463,20 @@ final class MPDConnectionPool {
         }
     }
     
-    /// Shuts down the pool and closes all connections
     func shutdown() -> EventLoopFuture<Void> {
-        lock.withLock {
+        let waitingRequests: [WaitingRequest] = lock.withLock {
             isShutdown = true
             healthCheckTask?.cancel()
+            
+            let requests = waitingQueue
+            waitingQueue.removeAll()
+            return requests
+        }
+        
+        // Fail all waiting requests
+        for request in waitingRequests {
+            request.timeoutTask?.cancel()
+            request.promise.fail(ConnPoolError.poolShutdown)
         }
         
         let allConnections = lock.withLock { () -> [MPDConnection] in
@@ -431,16 +485,40 @@ final class MPDConnectionPool {
             return available
         }
         
-        let closeFutures = allConnections.map {
-            $0.disconnect()
-        }
+        let closeFutures = allConnections.map { $0.disconnect() }
         return EventLoopFuture.andAllSucceed(closeFutures, on: eventLoopGroup.next())
     }
+
     
     // MARK: - Private Methods
     
+    private func tryGetAvailableConnection() -> MPDConnection? {
+        while !availableConnections.isEmpty {
+            let pooled = availableConnections.removeFirst()
+            
+            if pooled.channel.isActive && pooled.isHealthy {
+                pooled.lastUsedAt = Date()
+                busyConnections.insert(ObjectIdentifier(pooled.channel))
+                return pooled
+            } else {
+                // Connection is dead, close it
+                _ = pooled.channel.close()
+            }
+        }
+        return nil
+    }
+    
+    private func handleAcquireTimeout(promise: EventLoopPromise<MPDConnection>) {
+        lock.withLock {
+            // Find and remove the request from the queue
+            if let index = waitingQueue.firstIndex(where: { $0.promise == promise }) {
+                waitingQueue.remove(at: index)
+                promise.fail(ConnPoolError.acquireTimeout)
+            }
+        }
+    }
+    
     private func createConnection() -> EventLoopFuture<MPDConnection> {
-        connectionCount += 1
         let connection = MPDConnection(host: server.host, port: server.port, eventLoopGroup: self.eventLoopGroup)
         print("createConnection")
         return connection.connect().map { c in
@@ -483,27 +561,35 @@ final class MPDConnectionPool {
                 availableConnections.remove(at: idx)
             }
             
-            // Maintain minimum connections
-            let deficit = config.minConnections - availableConnections.count
-            if deficit > 0 {
-                for _ in 0..<deficit {
-                    createConnection().whenSuccess { [weak self] pooled in
-                        self?.lock.withLock {
-                            self?.availableConnections.append(pooled)
+            // Maintain minimum connections only if no waiting requests
+            if waitingQueue.isEmpty {
+                let deficit = config.minConnections - availableConnections.count - pendingCreations
+                if deficit > 0 {
+                    for _ in 0..<deficit {
+                        pendingCreations += 1
+                        createConnection().whenComplete { [weak self] result in
+                            self?.lock.withLock {
+                                self?.pendingCreations -= 1
+                                if case .success(let pooled) = result {
+                                    self?.availableConnections.append(pooled)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
-    
+
     /// Returns pool statistics
     func getStats() -> PoolStats {
         lock.withLock {
             PoolStats(
                 available: availableConnections.count,
                 busy: busyConnections.count,
-                total: availableConnections.count + busyConnections.count
+                waiting: waitingQueue.count,
+                pending: pendingCreations,
+                total: availableConnections.count + busyConnections.count + pendingCreations
             )
         }
     }
@@ -511,17 +597,38 @@ final class MPDConnectionPool {
 
 // MARK: - Supporting Types
 
-struct PoolStats {
+struct PoolStats: CustomStringConvertible {
     let available: Int
     let busy: Int
+    let waiting: Int
+    let pending: Int
     let total: Int
+    
+    var description: String {
+        "Available: \(available), Busy: \(busy), Waiting: \(waiting), Pending: \(pending), Total: \(total)"
+    }
 }
 
-enum ConnPoolError: Error {
+enum ConnPoolError: Error, CustomStringConvertible {
     case poolExhausted
     case poolShutdown
     case connectionTimeout
+    case acquireTimeout
+    case waitQueueFull
+    case connectionFailed
+    
+    var description: String {
+        switch self {
+        case .poolExhausted: return "Connection pool exhausted"
+        case .poolShutdown: return "Connection pool is shutdown"
+        case .connectionTimeout: return "Connection timeout"
+        case .acquireTimeout: return "Acquire timeout - no connection available"
+        case .waitQueueFull: return "Wait queue is full"
+        case .connectionFailed: return "Failed to create connection"
+        }
+    }
 }
+
 
 class GetAllArtistsHandler: MPDPooledClient {
     var listener: ArtistsListener?
