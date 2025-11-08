@@ -34,7 +34,6 @@ struct Browse: View {
             setupModels()
         }
         .onChange(of: server) {
-            print(">>> Browse Server changed")
             setupModels()
         }
     }

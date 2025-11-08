@@ -7,6 +7,7 @@
 
 import SwiftUI
 import SwiftData
+import NIOPosix
 
 struct Connections: View {
     @StateObject private var bonjourService = BonjourService()
@@ -170,7 +171,8 @@ struct Connections: View {
             connectionPool.close()
         }
         server = selectedServer
-        connectionPool = MPDConnectionPool(server: server)
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 4)
+        connectionPool = MPDConnectionPool(server: server, eventLoopGroup: group)
         dismiss()
     }
     

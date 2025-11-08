@@ -213,7 +213,9 @@ public final class EventLoopConnectionPool<Source> where Source: ConnectionPoolS
         promise.futureResult.whenComplete { [weak self] _ in
             logger.trace("Connection request with ID \(waiterId) completed")
             timeoutTask.cancel()
-            self?.waiters.removeValue(forKey: waiterId)
+            if self?.waiters.isEmpty == false {
+                self?.waiters.removeValue(forKey: waiterId)
+            }
         }
 
         // If the pool isn't full, attempt to open a new connection

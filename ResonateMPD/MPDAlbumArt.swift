@@ -100,7 +100,6 @@ final class AlbumArtMsgHandler: ChannelInboundHandler {
         if idx > -1 {
             //print("binary found at: \(idx)")
             var cridx = -1
-            //for i in idx...(self.buffer.count - idx) {
             for i in idx...(self.buffer.count) {
                 let c = self.buffer[i]
                 if c == 0x0A {
@@ -222,6 +221,7 @@ class AlbumArtModel: ObservableObject, MPDAlbumArtListener {
     @Published var size: Int = 0
     @Published var total: Int = 0
     @Published var isRunning: Bool = false
+    @Published var listCount: Int = 0
     
     func setServer(server: MPDServer) {
         self.connection = MPDAlbumArtConnection(host: server.host, port: server.port)
@@ -325,13 +325,16 @@ class AlbumArtModel: ObservableObject, MPDAlbumArtListener {
         if self.albums.count > 0 {
             let album = self.albums.remove(at: 0)
             Task { @MainActor in
+                listCount = self.albums.count
                 currentAlbum = album.album
                 current = CurrentAlbumArt(uri: album.uri, album: album.album)
                 try conn.getAlbumArtData(album.uri, offset: 0)
             }
         } else {
             do {
-                isRunning = false
+                Task { @MainActor in
+                    isRunning = false
+                }
                 let _ = try conn.disconnect()
             } catch {
                 print(error)
@@ -346,13 +349,16 @@ class AlbumArtModel: ObservableObject, MPDAlbumArtListener {
         if self.albums.count > 0 {
             let album = self.albums.remove(at: 0)
             Task { @MainActor in
+                listCount = self.albums.count
                 currentAlbum = album.album
                 current = CurrentAlbumArt(uri: album.uri, album: album.album)
                 try conn.getAlbumArtData(album.uri, offset: 0)
             }
         } else {
             do {
-                isRunning = false
+                Task { @MainActor in
+                    isRunning = false
+                }
                 let _ = try conn.disconnect()
             } catch {
                 print(error)

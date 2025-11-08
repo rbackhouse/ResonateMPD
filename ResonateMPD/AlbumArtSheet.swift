@@ -10,37 +10,190 @@ import SwiftUI
 struct AlbumArtSheet: View {
     @StateObject private var model = AlbumArtModel()
     @StateObject private var aafModel = AlbumArtistFileModel()
-    let server: MPDServer
-    let connectionPool: MPDConnectionPool
+    @Environment(\.dismiss) private var dismiss
+    
+    @Binding var server: MPDServer
+    @Binding var connectionPool: MPDConnectionPool
 
     var body: some View {
         NavigationView {
-            Form {
-                Group {
-                    Section(header: Text("MPD Album Art"), content: {
-                        Button(model.isRunning ? "Stop" : "Start") {
-                            if model.isRunning {
-                                model.stop()
-                            } else {
-                                model.loadForAlbums(albums: aafModel.details)
+            ScrollView {
+                VStack(spacing: 20) {
+                    // Header Section
+                    VStack(spacing: 12) {
+                        Image(systemName: "photo.artframe")
+                            .font(.system(size: 48))
+                            .foregroundStyle(.secondary)
+                        
+                        Text("Album Art Manager")
+                            .font(.largeTitle)
+                            .fontWeight(.bold)
+                        
+                        Text("Download and manage album artwork for your music library")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal)
+                    }
+                    .padding(.top)
+                    
+                    // Stats Section
+                    HStack(spacing: 20) {
+                        AAStatCard(
+                            title: "Queue Size",
+                            value: "\(model.listCount)",
+                            icon: "list.number"
+                        )
+                        
+                        AAStatCard(
+                            title: "Downloaded",
+                            value: "\(model.size/1024)k",
+                            icon: "checkmark.circle.fill"
+                        )
+                        
+                        AAStatCard(
+                            title: "Total",
+                            value: "\(model.total/1024)k",
+                            icon: "photo.stack"
+                        )
+                    }
+                    .padding(.horizontal)
+                    
+                    // Current Progress Section
+                    if model.isRunning || model.currentAlbum != nil {
+                        VStack(spacing: 16) {
+                            Text("Current Progress")
+                                .font(.headline)
+                                .fontWeight(.semibold)
+                            
+                            VStack(spacing: 8) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Artist")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Text(model.currentAlbum?.artist ?? "None")
+                                            .font(.body)
+                                            .fontWeight(.medium)
+                                            .lineLimit(1)
+                                    }
+                                    
+                                    Spacer()
+                                    
+                                    if model.isRunning {
+                                        ProgressView()
+                                            .scaleEffect(0.8)
+                                    }
+                                }
+                                
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("Album")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Text(model.currentAlbum?.name ?? "None")
+                                            .font(.body)
+                                            .fontWeight(.medium)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            .padding()
+                            .background(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(Color(.systemGray6))
+                            )
+                            
+                            // Progress Bar
+                            if model.total > 0 {
+                                VStack(spacing: 8) {
+                                    HStack {
+                                        Text("Progress")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Spacer()
+                                        Text("\(model.size)/\(model.total)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    
+                                    ProgressView(value: Double(model.size), total: Double(model.total))
+                                        .progressViewStyle(.linear)
+                                        .tint(.blue)
+                                }
+                                .padding(.horizontal)
                             }
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.mini)
-                        .transition(.opacity.combined(with: .scale))
-                        Text("Artist: \(model.currentAlbum?.artist ?? "None")")
-                        .font(.headline)
-                            .fontWeight(.semibold)
-                            .multilineTextAlignment(.center)
-                        Text("Album: \(model.currentAlbum?.name ?? "None")")
-                        .font(.headline)
-                            .fontWeight(.semibold)
-                            .multilineTextAlignment(.center)
-                        HStack {
-                            Text("Size: \(model.size)")
-                            Text("Total Size: \(model.total)")
+                        .padding(.horizontal)
+                    }
+                    
+                    // Action Section
+                    VStack(spacing: 16) {
+                        Button(action: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                if model.isRunning {
+                                    model.stop()
+                                } else {
+                                    model.loadForAlbums(albums: aafModel.details)
+                                }
+                            }
+                        }) {
+                            HStack {
+                                Image(systemName: model.isRunning ? "stop.fill" : "play.fill")
+                                    .font(.headline)
+                                Text(model.isRunning ? "Stop Download" : "Start Download")
+                                    .font(.headline)
+                                    .fontWeight(.semibold)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .fill(model.isRunning ? Color.red : Color.blue)
+                            )
+                            .foregroundColor(.white)
                         }
-                    })
+                        .disabled(aafModel.isLoading || (aafModel.details.isEmpty && !model.isRunning))
+                        .animation(.easeInOut(duration: 0.2), value: model.isRunning)                        
+                    }
+                    .padding(.horizontal)
+                    
+                    // Status Section
+                    if aafModel.isLoading {
+                        VStack(spacing: 12) {
+                            ProgressView()
+                            Text("Loading album queue...")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding()
+                    } else if aafModel.details.isEmpty && !model.isRunning {
+                        VStack(spacing: 12) {
+                            Image(systemName: "checkmark.circle")
+                                .font(.system(size: 32))
+                                .foregroundStyle(.green)
+                            Text("All albums have artwork!")
+                                .font(.headline)
+                                .fontWeight(.semibold)
+                            Text("No missing album art found in your library")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .padding()
+                    }
+                    
+                    Spacer(minLength: 20)
+                }
+            }
+            .navigationTitle("Album Art")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
                 }
             }
         }
@@ -55,39 +208,83 @@ struct AlbumArtSheet: View {
     }
 }
 
+// MARK: - Supporting Views
+
+struct AAStatCard: View {
+    let title: String
+    let value: String
+    let icon: String
+    
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundStyle(.blue)
+            
+            Text(value)
+                .font(.title3)
+                .fontWeight(.bold)
+            
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color(.systemGray6))
+        )
+    }
+}
+
+// MARK: - Enhanced Model
+
 class AlbumArtistFileModel: ObservableObject, AlbumArtistFileListener {
+    @Published var isLoading = false
+    @Published var details: [(album: Album, uri: String)] = []
+    
     var server: MPDServer? = nil
-    var details: [(album: Album, uri: String)] = []
+    var connectionPool: MPDConnectionPool? = nil
     
     func setServer(server: MPDServer) {
         self.server = server
     }
-    
-    var connectionPool: MPDConnectionPool? = nil
 
     func setConnectionPool(connectionPool: MPDConnectionPool) {
         self.connectionPool = connectionPool
     }
 
+    @MainActor
     func fetch() async {
         guard let connectionPool = connectionPool else {
-            await ErrorModel.shared.showError("MPD Connection Pool not set")
+            ErrorModel.shared.showError("MPD Connection Pool not set")
             return
         }
+        
+        isLoading = true
+        details.removeAll()
+        
         let client = GetAlbumsArtistsSongHandler(connectionPool: connectionPool)
         client.get(listener: self)
     }
     
     func onComplete(details: [(album: Album, uri: String)]) {
-        for detail in details {
-            if !albumArtFileExists(detail.album) {
-                self.details.append(detail)
+        Task { @MainActor in
+            var newDetails: [(album: Album, uri: String)] = []
+            for detail in details {
+                if !albumArtFileExists(detail.album) {
+                    newDetails.append(detail)
+                }
             }
+            self.details = newDetails
+            self.isLoading = false
         }
     }
     
     func onError(_ error: String) {
         Task { @MainActor in
+            self.isLoading = false
             ErrorModel.shared.showError(error)
         }
     }

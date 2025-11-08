@@ -5,10 +5,41 @@
 //  Created by Richard Backhouse on 7/13/25.
 //
 
+import NIOCore
+import NIOPosix
+import NIOConcurrencyHelpers
 import Foundation
 import NIO
 import Logging
 import Atomics
+import SwiftData
+
+@Model
+public class MPDServer : Identifiable, Equatable {
+    public var id: UUID
+    var name: String
+    var host: String
+    var port: Int
+    var password: String?
+    
+    init(name: String, host: String, port: Int, password: String?) {
+        id = UUID()
+        self.name = name
+        self.host = host
+        self.port = port
+        self.password = password
+    }
+}
+
+protocol MPDListener {
+    func onResponse(data: String)
+    func onResponseError()
+    func onError(err: String)
+    func onInit(version: String)
+    func onStateChange(msg: String)
+    func nnPauseResume()
+    func onTimeout()
+}
 
 protocol MPDProxy {
     func onResponse(data: String)
@@ -51,7 +82,7 @@ class PoolListener: MPDListener {
         let split = vsplit[2].split(separator: ".")
         majorVersion = Int(split[1]) ?? 0
         minorVersion = Int(split[2]) ?? 0
-        print("Connected to MPD \(majorVersion).\(minorVersion)")
+        //print("Connected to MPD \(majorVersion).\(minorVersion)")
     }
     
     func onStateChange(msg: String) {}
@@ -61,62 +92,65 @@ class PoolListener: MPDListener {
     func onTimeout() {}
 }
 
-
-class MPDConnectionSource: ConnectionPoolSource {
-    var connectionsCreated: ManagedAtomic<Int>
-    let server: MPDServer
-
-    init(server: MPDServer) {
-        self.connectionsCreated = .init(0)
-        self.server = server
-    }
-        
-    func makeConnection(logger: Logger, on eventLoop: EventLoop) -> EventLoopFuture<MPDPooledConnection> {
-        let conn = MPDPooledConnection(on: eventLoop, server: server)
-        self.connectionsCreated.wrappingIncrement(by: 1, ordering: .relaxed)
-        return conn.connect()
-    }
-}
-
-class MPDPooledConnection: ConnectionPoolItem, AtomicReference {
-    var isClosed: Bool
-    let eventLoop: EventLoop
-    var mpdConnection: MPDConnection
+class MPDConnection {
+    var host: String = ""
+    var port: Int = 6600
+    var channel: Channel!
+    var eventLoopGroup: EventLoopGroup
     var listener: PoolListener
+    let createdAt: Date
+    var lastUsedAt: Date
+    var isHealthy: Bool
 
-    init(on eventLoop: EventLoop, server: MPDServer) {
-        self.eventLoop = eventLoop
-        self.isClosed = false
+    init(host: String, port: Int, eventLoopGroup: EventLoopGroup) {
+        self.host = host
+        self.port = port
+        self.createdAt = Date()
+        self.lastUsedAt = Date()
+        self.isHealthy = true
         self.listener = PoolListener()
-        
-        self.mpdConnection = MPDConnection(host: server.host, port: server.port)
+        self.eventLoopGroup = eventLoopGroup
     }
     
-    func connect() -> EventLoopFuture<MPDPooledConnection> {
-        let cf = self.mpdConnection.connectAsync(delegate: self.listener)
-        let mcf = cf.flatMap { Channel in
-            return self.eventLoop.makeSucceededFuture(self)
+    func connect() -> EventLoopFuture<Channel>  {
+        let bootstrap = ClientBootstrap(group: self.eventLoopGroup)
+            .channelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+            .channelInitializer { channel in {
+                let handler = MPDMsgHandler()
+                handler.delegate = self.listener
+                return channel.pipeline.addHandler(handler)
+            }()
+            }
+        print("MPD client connecting to \(host):\(port)")
+        let f = bootstrap.connect(host: self.host, port: self.port)
+        f.whenSuccess { [weak self] c in
+            self!.channel = c
+            print("MPD client connected to \(self!.host):\(self!.port)")
         }
-        return mcf
+        return f
     }
     
     func runCommand(_ proxy: MPDProxy, cmd: String) throws {
         self.listener.setProxy(proxy)
         do {
-            try self.mpdConnection.writeMessage(cmd)
+            try self.writeMessage(cmd)
         } catch {
             print(error)
         }
     }
     
-    func close() -> EventLoopFuture<Void> {
-        self.isClosed = true
-        do {
-            try self.mpdConnection.disconnect()
-        } catch {
-            print(error)
+    func writeMessage(_ message: String) throws {
+        if message.last != "\n" {
+            print("missing newline in Message: \(message)")
         }
-        return self.eventLoop.makeSucceededFuture(())
+        var buffer = self.channel.allocator.buffer(capacity: message.utf8.count)
+        buffer.writeString(message)
+        let _ = self.channel.writeAndFlush(buffer)
+    }
+    
+    func disconnect() -> EventLoopFuture<Void> {
+        print("MPD client disconnecting from \(host):\(port)")
+        return self.channel.close()
     }
     
     func getMajorVersion() -> Int {
@@ -128,44 +162,370 @@ class MPDPooledConnection: ConnectionPoolItem, AtomicReference {
     }
 }
 
-class MPDConnectionPool {
-    let pool: EventLoopConnectionPool<MPDConnectionSource>
-    let id: UUID
-
-    init(server: MPDServer) {
-        id = UUID()
-        print("new pool ["+id.uuidString+"]")
-        let poolSource = MPDConnectionSource(server: server)
-        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-
-        self.pool = EventLoopConnectionPool(
-            source: poolSource,
-            maxConnections: 2,
-            on: group.any()
-        )
+final class MPDMsgHandler: ChannelInboundHandler {
+    typealias InboundIn = ByteBuffer
+    typealias OutboundOut = ByteBuffer
+    var delegate: MPDListener?
+    var buffer = [UInt8]()
+    var binaryFound = false
+    
+    func findInit() -> Bool {
+        let data = String(bytes: self.buffer, encoding: String.Encoding.utf8)
+        let response = data ?? ""
+        return response.hasPrefix("OK MPD")
     }
     
-    deinit {
-        print("pool deleted ["+id.uuidString+"]")
+    func findBinary() {
+        //let length = self.buffer.count
     }
     
-    func getConnection() throws -> MPDPooledConnection {
-        let connection = try self.pool.requestConnection().wait()
+    func findError() -> Bool {
+        let data = String(bytes: self.buffer, encoding: String.Encoding.utf8)
+        let response = data ?? ""
+        let err = response.hasPrefix("ACK [")
+        return err
+    }
+    
+    func findBufferEnd() -> Bool {
+        let length = self.buffer.count
+        let b1 = self.buffer[length-1];
+        let b2 = self.buffer[length-2];
+        let b3 = self.buffer[length-3];
+        //print(String(format: "Last 3: %02hhx %02hhx %02hhx", b1, b2, b3))
+        if (b1 == 0x0a && b2 == 0x4b && b3 == 0x4f) {
+            if (length > 3) {
+                let b4 = self.buffer[length-4];
+                //print(String(format: "Last 4: %02hhx %02hhx %02hhx %02hhx", b1, b2, b3, b4))
+                if (b4 == 0x0a) {
+                    return true;
+                } else {
+                    return false;
+                }
+            } else {
+                return true;
+            }
+        } else {
+            return false;
+        }
+    }
+    
+    func channelRead(
+        context: ChannelHandlerContext,
+        data: NIOAny
+    ) {
+        let input = self.unwrapInboundIn(data)
+        let bytes = input.getBytes(at: 0, length: input.readableBytes)
+        //let d = String(bytes: bytes ?? [], encoding: String.Encoding.utf8)
+        //print("["+(d ?? "none")+"]")
+
+        self.buffer.append(contentsOf: bytes ?? [])
+        
+        findBinary()
+
+        if findBufferEnd() {
+            //print("[End]")
+            let data = String(bytes: buffer, encoding: String.Encoding.utf8)
+            self.buffer.removeAll()
+            self.delegate?.onResponse(data: data ?? "")
+
+        }
+        
+        if findInit() {
+            let data = String(bytes: self.buffer, encoding: String.Encoding.utf8) ?? ""
+            //self.buffer.removeAll()
+            self.delegate?.onInit(version: data)
+        }
+            
+        if findError() {
+            let err = String(bytes: buffer, encoding: String.Encoding.utf8)
+            print("MPD Error: \(err ?? "Unknown")")
+            self.buffer.removeAll()
+            self.delegate?.onError(err: err ?? "")
+        }
+    }
+    
+    func errorCaught(
+        context: ChannelHandlerContext,
+        error: Error
+    ) {
+        print("Error: \(error)")
+        context.close(promise: nil)
+        self.delegate?.onError(err: error.localizedDescription)
+    }
+    
+    func channelActive(context: ChannelHandlerContext) {
+        self.delegate?.onStateChange(msg: "connected")
+    }
+    
+    func channelInactive(context: ChannelHandlerContext) {
+        self.delegate?.onStateChange(msg: "disconnected")
+    }
+    
+    func channelReadComplete(context: ChannelHandlerContext) {
+        context.flush()
+    }
+}
+
+
+/// Configuration for the connection pool
+struct ConnectionPoolConfiguration {
+    let minConnections: Int
+    let maxConnections: Int
+    let maxIdleTime: TimeInterval
+    let connectionTimeout: TimeInterval
+    let healthCheckInterval: TimeInterval
+    
+    init(
+        minConnections: Int = 1,
+        maxConnections: Int = 2,
+        maxIdleTime: TimeInterval = 300,
+        connectionTimeout: TimeInterval = 10,
+        healthCheckInterval: TimeInterval = 60
+    ) {
+        self.minConnections = minConnections
+        self.maxConnections = maxConnections
+        self.maxIdleTime = maxIdleTime
+        self.connectionTimeout = connectionTimeout
+        self.healthCheckInterval = healthCheckInterval
+    }
+}
+
+/// Thread-safe connection pool for NIO channels
+final class MPDConnectionPool {
+    private let config: ConnectionPoolConfiguration
+    private let eventLoopGroup: EventLoopGroup
+    private let server: MPDServer
+    
+    private var availableConnections: [MPDConnection] = []
+    private var connectionCount: Int = 0
+    private var busyConnections: Set<ObjectIdentifier> = []
+    private let lock = NIOLock()
+    private var isShutdown = false
+    private var healthCheckTask: RepeatedTask?
+    
+    init(
+        server: MPDServer,
+        eventLoopGroup: EventLoopGroup,
+        configuration: ConnectionPoolConfiguration = ConnectionPoolConfiguration()
+    ) {
+        self.server = server
+        self.eventLoopGroup = eventLoopGroup
+        self.config = configuration
+    }
+    
+    /// Starts the connection pool and creates minimum connections
+    func start() -> EventLoopFuture<Void> {
+        let promises = (0..<config.minConnections).map { _ in
+            createConnection()
+        }
+        
+        let allConnected = EventLoopFuture.whenAllSucceed(promises, on: eventLoopGroup.next())
+        
+        allConnected.whenSuccess { [weak self] connections in
+            guard let self = self else { return }
+            self.lock.withLock {
+                self.availableConnections.append(contentsOf: connections)
+            }
+            self.startHealthCheck()
+        }
+        
+        return allConnected.map { _ in () }
+    }
+    
+    /// Acquires a connection from the pool
+    func acquire() -> EventLoopFuture<MPDConnection> {
+        return lock.withLock { () -> EventLoopFuture<MPDConnection> in
+            if isShutdown {
+                return eventLoopGroup.next().makeFailedFuture(
+                    ConnPoolError.poolShutdown
+                )
+            }
+            
+            while !availableConnections.isEmpty {
+                let pooled = availableConnections.removeFirst()
+                
+                if pooled.channel.isActive && pooled.isHealthy {
+                    pooled.lastUsedAt = Date()
+                    busyConnections.insert(ObjectIdentifier(pooled.channel))
+                    print("acquire use pooled: \(availableConnections.count + busyConnections.count)")
+                    return eventLoopGroup.next().makeSucceededFuture(pooled)
+                } else {
+                    // Connection is dead, close it
+                    _ = pooled.channel.close()
+                }
+            }
+            
+            let totalConnections = availableConnections.count + busyConnections.count
+            if totalConnections < config.maxConnections {
+            //if connectionCount < config.maxConnections {
+                print("acquire create new: \(totalConnections)")
+                return createConnection().flatMap { [weak self] pooled in
+                    guard let self = self else {
+                        return self!.eventLoopGroup.next().makeFailedFuture(
+                            ConnPoolError.poolShutdown
+                        )
+                    }
+                    return self.lock.withLock { () -> EventLoopFuture<MPDConnection> in
+                        self.busyConnections.insert(ObjectIdentifier(pooled.channel))
+                        return self.eventLoopGroup.next().makeSucceededFuture(pooled)
+                    }
+                }
+            }
+            print("pool exhausted: \(totalConnections)")
+
+            return eventLoopGroup.next().makeFailedFuture(
+                ConnPoolError.poolExhausted
+            )
+        }
+    }
+    
+    func getConnection() throws -> MPDConnection {
+        let connection = try self.acquire().wait()
         return connection
     }
+
+    /// Releases a connection back to the pool
+    func release(connection: MPDConnection) {
+        print("release")
+        lock.withLock {
+            let id = ObjectIdentifier(connection.channel)
+            busyConnections.remove(id)
+            
+            if connection.channel.isActive && !isShutdown {
+                availableConnections.append(connection)
+            } else {
+                _ = connection.channel.close()
+            }
+        }
+    }
     
-    func release(connection: MPDPooledConnection) {
-        self.pool.releaseConnection(connection)
+    /// Executes a closure with an acquired connection
+    func withConnection<T>(_ closure: @escaping (MPDConnection) -> EventLoopFuture<T>) -> EventLoopFuture<T> {
+        return acquire().flatMap { [weak self] mpd in
+            let result = closure(mpd)
+            result.whenComplete { _ in
+                self?.release(connection: mpd)
+            }
+            return result
+        }
     }
     
     func close() {
-        let _ = self.pool.close()
+        do {
+            try self.shutdown().wait()
+        } catch {
+            print(error)
+        }
     }
+    
+    /// Shuts down the pool and closes all connections
+    func shutdown() -> EventLoopFuture<Void> {
+        lock.withLock {
+            isShutdown = true
+            healthCheckTask?.cancel()
+        }
+        
+        let allConnections = lock.withLock { () -> [MPDConnection] in
+            let available = availableConnections.map { $0 }
+            availableConnections.removeAll()
+            return available
+        }
+        
+        let closeFutures = allConnections.map {
+            $0.disconnect()
+        }
+        return EventLoopFuture.andAllSucceed(closeFutures, on: eventLoopGroup.next())
+    }
+    
+    // MARK: - Private Methods
+    
+    private func createConnection() -> EventLoopFuture<MPDConnection> {
+        connectionCount += 1
+        let connection = MPDConnection(host: server.host, port: server.port, eventLoopGroup: self.eventLoopGroup)
+        print("createConnection")
+        return connection.connect().map { c in
+            connection
+        }
+    }
+    
+    private func startHealthCheck() {
+        let el = eventLoopGroup.next()
+        healthCheckTask = el.scheduleRepeatedTask(
+            initialDelay: .seconds(Int64(config.healthCheckInterval)),
+            delay: .seconds(Int64(config.healthCheckInterval))
+        ) { [weak self] _ in
+            self?.performHealthCheck()
+        }
+    }
+    
+    private func performHealthCheck() {
+        lock.withLock {
+            let now = Date()
+            var toRemove: [Int] = []
+            
+            for (idx, pooled) in availableConnections.enumerated() {
+                // Remove idle connections
+                if now.timeIntervalSince(pooled.lastUsedAt) > config.maxIdleTime {
+                    toRemove.append(idx)
+                    _ = pooled.channel.close()
+                    continue
+                }
+                
+                // Check if connection is still active
+                if !pooled.channel.isActive {
+                    toRemove.append(idx)
+                    _ = pooled.channel.close()
+                }
+            }
+            
+            // Remove in reverse order to maintain indices
+            for idx in toRemove.reversed() {
+                availableConnections.remove(at: idx)
+            }
+            
+            // Maintain minimum connections
+            let deficit = config.minConnections - availableConnections.count
+            if deficit > 0 {
+                for _ in 0..<deficit {
+                    createConnection().whenSuccess { [weak self] pooled in
+                        self?.lock.withLock {
+                            self?.availableConnections.append(pooled)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    /// Returns pool statistics
+    func getStats() -> PoolStats {
+        lock.withLock {
+            PoolStats(
+                available: availableConnections.count,
+                busy: busyConnections.count,
+                total: availableConnections.count + busyConnections.count
+            )
+        }
+    }
+}
+
+// MARK: - Supporting Types
+
+struct PoolStats {
+    let available: Int
+    let busy: Int
+    let total: Int
+}
+
+enum ConnPoolError: Error {
+    case poolExhausted
+    case poolShutdown
+    case connectionTimeout
 }
 
 class GetAllArtistsHandler: MPDPooledClient {
     var listener: ArtistsListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     
     func getAllArtists(listener: ArtistsListener?) {
         self.listener = listener
@@ -206,7 +566,7 @@ class GetAllAlbumsHandler : MPDPooledClient {
     var listener: AlbumsListener?
     var useAlbumArtist: Bool = false
     var sortByArtist: Bool = false
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
 
     func getAllAlbums(listener: AlbumsListener?, useAlbumArtist: Bool = false, sortByArtist: Bool = false) {
         self.listener = listener
@@ -274,7 +634,7 @@ class GetAllAlbumsHandler : MPDPooledClient {
 
 class GetAllPlaylistsHandler: MPDPooledClient {
     var listener: PlaylistsListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
 
     func getAllPlaylists(listener: PlaylistsListener?) {
         self.listener = listener
@@ -313,7 +673,7 @@ class GetAllPlaylistsHandler: MPDPooledClient {
 
 class GetAlbumsForArtistHandler: MPDPooledClient {
     var listener: AlbumsListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var artist: Artist?
 
     func getAlbumsForArtists(artist: Artist, listener: AlbumsListener?) {
@@ -371,7 +731,7 @@ class GetAlbumsForArtistHandler: MPDPooledClient {
 
 class GetSongsForAlbumHandler: MPDPooledClient {
     var listener: SongsListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var artist: Artist?
     var album: Album?
     
@@ -408,7 +768,7 @@ class GetSongsForAlbumHandler: MPDPooledClient {
                     songs[i].track = intValue
                 }
             } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
-                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
+                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
                 song.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
                 song.b64file = toBase64(song.file)
                 songs.append(song)
@@ -432,7 +792,7 @@ class GetSongsForAlbumHandler: MPDPooledClient {
 
 class GetQueueHandler: MPDPooledClient {
     var listener: QueueListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var playlistname: String?
 
     func getQueue(listener: QueueListener?, playlistname: String?) {
@@ -453,52 +813,54 @@ class GetQueueHandler: MPDPooledClient {
     override func onResponse(data: String) {
         var songs: [Song] = []
         let lines = data.split(whereSeparator: \.isNewline)
-        var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
+        var i: Int = -1
         for line in lines {
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
-                song.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
+                songs[i].title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
-                song.artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
+                songs[i].artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUMARTIST_PREFIX) {
-                song.albumArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
+                songs[i].albumArtist = String(line.dropFirst(Prefixes.ALBUMARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.TRACK_PREFIX) {
                 let track = String(line.dropFirst(Prefixes.TRACK_PREFIX.count))
                 if let intValue = Int(track) {
-                    song.track = intValue
+                    songs[i].track = intValue
                 }
             } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
+                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
                 song.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
+                song.title = song.file
                 song.b64file = toBase64(song.file)
+                songs.append(song)
+                i += 1
             } else if line.hasPrefix(Prefixes.DURATION_PREFIX) {
                 let duration = String(line.dropFirst(Prefixes.DURATION_PREFIX.count))
                 if let value = Float(duration) {
-                    song.duration = value
-                }
-                if self.playlistname != nil {
-                    songs.append(song)
-                    song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
+                    songs[i].duration = value
                 }
             } else if (line.hasPrefix(Prefixes.TIME_PREFIX)) {
                 let time = String(line.dropFirst(Prefixes.TIME_PREFIX.count))
                 if let intValue = Int(time) {
-                    song.time = intValue
+                    songs[i].time = intValue
                 }
             } else if (line.hasPrefix(Prefixes.ID_PREFIX)) {
                 let qid = String(line.dropFirst(Prefixes.ID_PREFIX.count))
                 if let intValue = Int(qid) {
-                    song.qid = intValue
+                    songs[i].qid = intValue
                 }
-                songs.append(song)
-                song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
             } else if (line.hasPrefix(Prefixes.POS_PREFIX)) {
                 let pos = String(line.dropFirst(Prefixes.POS_PREFIX.count))
                 if let intValue = Int(pos) {
-                    song.position = intValue
+                    songs[i].position = intValue
                 }
             } else if line.hasPrefix(Prefixes.ALBUM_PREFIX) {
                 var name = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
                 name = name.trim()
-                song.album = name
+                songs[i].album = name
+            } else if line.hasPrefix(Prefixes.NAME_PREFIX) {
+                var name = String(line.dropFirst(Prefixes.NAME_PREFIX.count))
+                name = name.trim()
+                songs[i].name = name
             }
         }
         
@@ -507,14 +869,15 @@ class GetQueueHandler: MPDPooledClient {
     }
     
     override func onError(err: String) {
-        self.listener?.onError(err)
+        //self.listener?.onError(err)
+        print("getQueue Error: \(err)")
         self.connectionPool.release(connection: self.connection!)
     }
 }
 
 class GetStatusHandler: MPDPooledClient {
     var listener: StatusListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
 
     func getStatus(listener: StatusListener?) {
         self.listener = listener
@@ -536,12 +899,9 @@ class GetStatusHandler: MPDPooledClient {
     
     override func onResponse(data: String) {
         let lines = data.split(whereSeparator: \.isNewline)
-        let currentSong = CurrentSong(qid: -1, position: -1)
+        let currentSong = CurrentSong(qid: -1, position: -1,title: "", album: "", artist: "",name: "", file: "", b64file: "", date: "")
         var status = Status(
             currentSong: currentSong,
-            title: "",
-            album: "",
-            artist: "",
             replayGainMode: "",
             bitrate: "",
             audio: "", state: "",
@@ -552,11 +912,18 @@ class GetStatusHandler: MPDPooledClient {
             songCount: 0)
         for line in lines {
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
-                status.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
+                status.currentSong.title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
-                status.artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
+                status.currentSong.artist = String(line.dropFirst(Prefixes.ARTIST_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ALBUM_PREFIX) {
-                status.album = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
+                status.currentSong.album = String(line.dropFirst(Prefixes.ALBUM_PREFIX.count))
+            } else if line.hasPrefix(Prefixes.NAME_PREFIX) {
+                status.currentSong.name = String(line.dropFirst(Prefixes.NAME_PREFIX.count))
+            } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
+                status.currentSong.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
+                status.currentSong.b64file = toBase64(status.currentSong.file)
+            } else if line.hasPrefix(Prefixes.DATE_PREFIX) {
+                status.currentSong.date = String(line.dropFirst(Prefixes.DATE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.REPLAY_GAIN_MODE) {
                 status.replayGainMode = String(line.dropFirst(Prefixes.REPLAY_GAIN_MODE.count))
             } else if line.hasPrefix(Prefixes.AUDIO_PREFIX) {
@@ -625,7 +992,7 @@ enum MPDCommand {
 }
 
 class RunCommandHandler: MPDPooledClient {
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var songId: Int?
     var volume: Int?
     var position: Float?
@@ -734,7 +1101,7 @@ class RunCommandHandler: MPDPooledClient {
 }
 
 class AddSongsToQueueHandler: MPDPooledClient {
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var songs: [Song]?
     
     func addSongs(songs: [Song]) {
@@ -765,7 +1132,7 @@ class AddSongsToQueueHandler: MPDPooledClient {
 }
 
 class AddSongsToPlaylistHandler: MPDPooledClient {
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var songs: [Song]?
     
     func addSongs(songs: [Song], playlist: String) {
@@ -780,7 +1147,7 @@ class AddSongsToPlaylistHandler: MPDPooledClient {
                 }
             }
             command += "command_list_end\n"
-
+            print(command)
             try self.connection!.runCommand(self, cmd: command)
         } catch {
         }
@@ -788,16 +1155,20 @@ class AddSongsToPlaylistHandler: MPDPooledClient {
     
     override func onResponse(data: String) {
         let lines = data.split(whereSeparator: \.isNewline)
-
+        print(data)
         for _ in lines {}
         self.connectionPool.release(connection: self.connection!)
+    }
+    
+    override func onError(err: String) {
+        print(err)
     }
 }
 
 
 class SearchDBHandler: MPDPooledClient {
     var listener: SearchListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     
     func search(listener: SearchListener?, query: String) {
         self.listener = listener
@@ -834,7 +1205,7 @@ class SearchDBHandler: MPDPooledClient {
                     songs[i].track = intValue
                 }
             } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
-                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
+                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
                 song.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
                 song.b64file = toBase64(song.file)
                 songs.append(song)
@@ -863,7 +1234,7 @@ class SearchDBHandler: MPDPooledClient {
 
 class ListFilesHandler: MPDPooledClient {
     var listener: FilesListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var uri: String?
     
     func list(listener: FilesListener?, uri: String) {
@@ -932,7 +1303,7 @@ enum PLCommand {
 }
 
 class PlaylistCommandHandler: MPDPooledClient {
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var name: String?
     var pos: Int = 0
     var to: Int = 0
@@ -999,7 +1370,7 @@ class PlaylistCommandHandler: MPDPooledClient {
 
 class GetAllGenresHandler: MPDPooledClient {
     var listener: GenresListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
 
     func getGenres(listener: GenresListener?) {
         self.listener = listener
@@ -1048,7 +1419,7 @@ class GetAllGenresHandler: MPDPooledClient {
 
 class GetSongsForGenreHandler: MPDPooledClient {
     var listener: SongsListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var genre: Genre?
     
     func getSongsForGenre(genre: Genre, listener: SongsListener?) {
@@ -1086,7 +1457,7 @@ class GetSongsForGenreHandler: MPDPooledClient {
                     songs[i].track = intValue
                 }
             } else if line.hasPrefix(Prefixes.FILE_PREFIX) {
-                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0)
+                var song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: "", b64file: "", album:"", qid: 0, position: 0, name: "")
                 song.file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
                 song.b64file = toBase64(song.file)
                 songs.append(song)
@@ -1120,7 +1491,7 @@ enum QueueCommand {
 }
 
 class QueueCommandHandler: MPDPooledClient {
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var id: Int = 0
     var to: Int = 0
     var command: QueueCommand?
@@ -1167,7 +1538,7 @@ class QueueCommandHandler: MPDPooledClient {
 
 class RandomQueueHandler: MPDPooledClient {
     var listener: CommandListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     var count = 0
 
     func generate(size: Int, songCount: Int, listener: CommandListener?) {
@@ -1228,7 +1599,7 @@ class RandomQueueHandler: MPDPooledClient {
 
 class GetSettingsHandler: MPDPooledClient {
     var listener: SettingsListener?
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
     
     func getSettings(listener: SettingsListener?) {
         self.listener = listener
@@ -1323,7 +1694,7 @@ class GetSettingsHandler: MPDPooledClient {
 }
 
 class SettingsCommandHandler: MPDPooledClient {
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
  
     func initConnection(command: String) {
         print("running command \(command)")
@@ -1416,7 +1787,7 @@ class SettingsCommandHandler: MPDPooledClient {
 class GetAlbumsArtistsSongHandler: MPDPooledClient {
     var listener: AlbumArtistFileListener?
 
-    var connection: MPDPooledConnection?
+    var connection: MPDConnection?
 
     func get(listener: AlbumArtistFileListener) {
         self.listener = listener

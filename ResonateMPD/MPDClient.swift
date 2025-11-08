@@ -52,23 +52,6 @@ struct Prefixes {
     static let REPLAY_GAIN_STATUS = "replay_gain_status: "
 }
 
-@Model
-public class MPDServer : Identifiable, Equatable {
-    public var id: UUID
-    var name: String
-    var host: String
-    var port: Int
-    var password: String?
-    
-    init(name: String, host: String, port: Int, password: String?) {
-        id = UUID()
-        self.name = name
-        self.host = host
-        self.port = port
-        self.password = password
-    }
-}
-
 struct Artist : Identifiable {
     var id: UUID
     var name: String
@@ -95,18 +78,23 @@ struct Song : Identifiable, Equatable {
     var album: String
     var qid: Int
     var position: Int
+    var name: String
 }
 
 struct CurrentSong {
     var qid: Int
     var position: Int
+    var title: String
+    var album: String
+    var artist: String
+    var name: String
+    var file: String
+    var b64file: String
+    var date: String
 }
 
 struct Status {
     var currentSong: CurrentSong
-    var title: String
-    var album: String
-    var artist: String
     var replayGainMode: String
     var bitrate: String
     var audio: String
@@ -220,28 +208,4 @@ protocol SettingsListener: ErrorListener {
 
 protocol AlbumArtistFileListener: ErrorListener {
     func onComplete(details: [(album:Album, uri:String)])
-}
-
-class MPDClient: MPDListener {
-    var host: String = ""
-    var port: Int = 6600
-
-    init(host: String, port: Int) {
-        self.host = host
-        self.port = port
-    }
-    
-    func onResponse(data: String) {}
-    
-    func onResponseError() {}
-    
-    func onError(err: String) {}
-    
-    func onInit(version: String) {}
-    
-    func onStateChange(msg: String) {}
-    
-    func nnPauseResume() {}
-    
-    func onTimeout() {}
 }

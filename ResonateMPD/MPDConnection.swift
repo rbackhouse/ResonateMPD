@@ -6,7 +6,7 @@
 //
 
 import NIO
-
+/*
 protocol MPDListener {
     func onResponse(data: String)
     func onResponseError()
@@ -176,4 +176,4 @@ final class MPDMsgHandler: ChannelInboundHandler {
         context.flush()
     }
 }
-
+*/

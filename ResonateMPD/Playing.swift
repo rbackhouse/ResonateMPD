@@ -20,14 +20,20 @@ struct Playing: View {
     @State private var timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @State private var isEditingVolume = false
     @State private var isEditingProgress = false
+    @State private var isVisible = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(spacing: 0) {
             headerSection
             
-            contentSection
-                .frame(maxHeight: 450)
-            
+            if queueModel.isLoading {
+                loadingView()
+                    .frame(maxHeight: 450)
+            } else {
+                contentSection
+                    .frame(maxHeight: 450)
+            }
             Spacer()
             
             progressSection
@@ -40,19 +46,35 @@ struct Playing: View {
             Spacer()
         }
         .onAppear {
-            print("Appearing")
+            self.isVisible.toggle()
             self.startTimer()
             loadInitialData()
         }
         .onDisappear {
-            print("Disappearing")
             self.stopTimer()
+            self.isVisible.toggle()
         }
         .onChange(of: server) {
-            handleServerChange()
+            queueModel.setServer(server: server)
+            queueModel.setConnectionPool(connectionPool: connectionPool)
+            statusModel.setServer(server: server)
+            statusModel.setConnectionPool(connectionPool: connectionPool)
+            if self.isVisible {
+                Task {
+                    //await statusModel.getStatus()
+                    await queueModel.fetchQueue(playlistname: nil)
+                }
+            }
         }
         .onReceive(timer) {
             _ in updateStatus()
+        }
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            if newPhase == .background {
+                self.stopTimer()
+            } else if newPhase == .active {
+                self.startTimer()
+            }
         }
     }
     
@@ -63,6 +85,13 @@ struct Playing: View {
     func startTimer() {
         self.timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     }
+}
+
+@ViewBuilder
+private func loadingView() -> some View {
+    ProgressView()
+        .scaleEffect(2)
+        .tint(.blue)
 }
 
 // MARK: - View Components
@@ -168,36 +197,51 @@ private extension Playing {
     }
     
     var queueView: some View {
-        List {
-            Section(header: Text("History")) {
-                ForEach(queueModel.history, id: \.id) { song in
-                    QueueRowView(song: song)
-                        .contextMenu {
-                            contextMenuItems(for: song)
-                        }
-
+        ScrollViewReader { proxy in
+            List {
+                Section(header: Text("History")) {
+                    ForEach(queueModel.history, id: \.id) { song in
+                        QueueRowView(song: song)
+                            .contextMenu {
+                                contextMenuItems(for: song)
+                            }
+                        
+                    }
+                }
+                .id("history")
+                Section(header: Text("Now Playing")) {
+                    if queueModel.current != nil {
+                        QueueRowView(song: queueModel.current!)
+                            .contextMenu {
+                                contextMenuItems(for: queueModel.current!)
+                            }
+                        
+                    }
+                }
+                .id("nowplaying")
+                Section(header: Text("Up Next")) {
+                    ForEach(queueModel.upNext, id: \.id) { song in
+                        QueueRowView(song: song)
+                            .contextMenu {
+                                contextMenuItems(for: song)
+                            }
+                        
+                    }
+                }
+                .id("upnext")
+            }
+            .listStyle(.plain)
+            .onChange(of: queueModel.upNext) {
+                withAnimation {
+                    proxy.scrollTo("nowplaying", anchor: .top)
                 }
             }
-            Section(header: Text("Now Playing")) {
-                if queueModel.current != nil {
-                    QueueRowView(song: queueModel.current!)
-                        .contextMenu {
-                            contextMenuItems(for: queueModel.current!)
-                        }
-
-                }
-            }
-            Section(header: Text("Up Next")) {
-                ForEach(queueModel.upNext, id: \.id) { song in
-                    QueueRowView(song: song)
-                        .contextMenu {
-                            contextMenuItems(for: song)
-                        }
-
+            .onAppear() {
+                withAnimation {
+                    proxy.scrollTo("nowplaying", anchor: .top)
                 }
             }
         }
-        .listStyle(.plain)
     }
     
     var nowPlayingView: some View {
@@ -205,8 +249,8 @@ private extension Playing {
             AlbumArtView(
                 album: Album(
                     id: UUID(),
-                    name: statusModel.status?.album ?? "",
-                    artist: statusModel.status?.artist ?? ""
+                    name: statusModel.status?.currentSong.album ?? "",
+                    artist: statusModel.status?.currentSong.artist ?? ""
                 )
             )
             
@@ -397,16 +441,16 @@ private struct SongInfoView: View {
     
     var body: some View {
         VStack(spacing: 8) {
-            Text(status?.title ?? "No song playing")
+            Text(status?.currentSong.title ?? "No song playing")
                 .font(.title2)
                 .fontWeight(.semibold)
                 .multilineTextAlignment(.center)
             
-            Text(status?.artist ?? "Unknown Artist")
+            Text(status?.currentSong.artist ?? "Unknown Artist")
                 .font(.title3)
                 .foregroundColor(.secondary)
             
-            Text(status?.album ?? "Unknown Album")
+            Text(status?.currentSong.album ?? "Unknown Album")
                 .font(.title3)
                 .foregroundColor(.secondary)
             
@@ -417,6 +461,10 @@ private struct SongInfoView: View {
             }
         }
         .padding(.horizontal)
+    }
+    
+    func getTitle(song: CurrentSong) -> String {
+        return song.title == "" ? song.name : song.title
     }
 }
 
@@ -539,17 +587,6 @@ private extension Playing {
         }
     }
     
-    func handleServerChange() {
-        queueModel.setServer(server: server)
-        queueModel.setConnectionPool(connectionPool: connectionPool)
-        statusModel.setServer(server: server)
-        statusModel.setConnectionPool(connectionPool: connectionPool)
-        Task {
-            await queueModel.fetchQueue(playlistname: nil)
-            await statusModel.getStatus()
-        }
-    }
-    
     func updateStatus() {
         if server.host.isEmpty { return }
         Task {
@@ -609,6 +646,7 @@ class QueueModel: ObservableObject, QueueListener, CommandListener {
     @Published var history: ArraySlice<Song> = []
     @Published var current: Song?
     @Published var upNext: ArraySlice<Song> = []
+    @Published var isLoading = false
 
     var songs: [Song] = []
     private var server: MPDServer?
@@ -616,12 +654,15 @@ class QueueModel: ObservableObject, QueueListener, CommandListener {
     private var currentId: Int = -1
     
     func setServer(server: MPDServer) {
+        self.currentPosition = -1
+        self.currentId = -1
         self.server = server
     }
     
     func setCurrent(currentPosition: Int, currentId: Int) {
         self.currentPosition = currentPosition
         self.currentId = currentId
+        //print("setCurrent: \(currentPosition), \(currentId) - \(songs.count)")
         if songs.isEmpty { return }
         history = []
         upNext = songs[0...]
@@ -649,6 +690,10 @@ class QueueModel: ObservableObject, QueueListener, CommandListener {
             return
         }
          */
+        Task { @MainActor in
+            isLoading = true
+        }
+
         guard let connectionPool = connectionPool else {
             await ErrorModel.shared.showError("MPD Connection Pool not set")
             return
@@ -659,7 +704,6 @@ class QueueModel: ObservableObject, QueueListener, CommandListener {
     }
 
     func onQueueReceived(_ songs: [Song]) {
-        print("onQueueReceived song count: \(songs.count)")
         Task { @MainActor in
             self.songs = songs
             history = []
@@ -672,11 +716,13 @@ class QueueModel: ObservableObject, QueueListener, CommandListener {
                     history = songs[0..<currentPosition]
                 }
             }
+            self.isLoading = false
         }
     }
     
     func onError(_ error: String) {
         Task { @MainActor in
+            self.isLoading = false
             ErrorModel.shared.showError(error)
         }
     }

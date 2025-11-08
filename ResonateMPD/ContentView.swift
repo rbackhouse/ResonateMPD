@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import NIOPosix
 
 struct ClearButton: ViewModifier
 {
@@ -38,12 +39,13 @@ struct ContentView: View {
         port: 6600,
         password: nil
     )
+
     @State var connectionPool = MPDConnectionPool(server: MPDServer(
         name: "",
         host: "",
         port: 6600,
         password: nil
-    ))
+    ), eventLoopGroup: MultiThreadedEventLoopGroup(numberOfThreads: 4))
 
     var body: some View {
         TabView {
@@ -91,7 +93,8 @@ struct ContentView: View {
                         port: server.port,
                         password: server.password
                     )
-                    connectionPool = MPDConnectionPool(server: server)
+                    let group = MultiThreadedEventLoopGroup(numberOfThreads: 4)
+                    connectionPool = MPDConnectionPool(server: server, eventLoopGroup: group)
                 }
             }
         }

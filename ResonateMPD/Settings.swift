@@ -96,16 +96,23 @@ struct Settings: View {
                             let client = SettingsCommandHandler(connectionPool: connectionPool)
                             client.updateDatabase()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.mini)
-                        .transition(.opacity.combined(with: .scale))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.blue)
+                        )
+                        .foregroundColor(.white)
                         Button("Album Art") {
                             isShowingAlbumArtSheet = true
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.mini)
-                        .transition(.opacity.combined(with: .scale))
-
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.blue)
+                        )
+                        .foregroundColor(.white)
                     })
                 }
             }
@@ -125,10 +132,9 @@ struct Settings: View {
             }
         }
         .sheet(isPresented: $isShowingAlbumArtSheet) {
-            AlbumArtSheet(server: self.server, connectionPool: self.connectionPool)
+            AlbumArtSheet(server: self.$server, connectionPool: self.$connectionPool)
                 .presentationDragIndicator(.visible)
         }
-
     }
     
     private var headerView: some View {
@@ -220,7 +226,6 @@ class SettingsModel: ObservableObject, SettingsListener {
     func onSettings(settings: MPDSettings) {
         Task { @MainActor in
             self.settings = settings
-            print("loaded settings")
         }
     }
     

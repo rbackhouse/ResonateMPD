@@ -201,6 +201,13 @@ struct PlaylistDetails: View {
                 
                 // Song info
                 VStack(alignment: .leading, spacing: 4) {
+                    if song.name != "" {
+                        Text(song.name)
+                            .font(.headline)
+                            .fontWeight(.semibold)
+                            .foregroundColor(.primary)
+                            .lineLimit(1)
+                    }
                     Text(song.title)
                         .font(.headline)
                         .fontWeight(.semibold)

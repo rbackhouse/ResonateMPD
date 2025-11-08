@@ -43,15 +43,15 @@ func createAlbumArtDir() {
     do {
         if !FileManager.default.fileExists(atPath: dirURL.relativePath) {
             try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true, attributes: nil)
-            print("Album Art Directory created: \(dirURL)")
+            //print("Album Art Directory created: \(dirURL)")
         } else {
-            print("Album Art Directory exists: \(dirURL)")
+            //print("Album Art Directory exists: \(dirURL)")
             var count: Int = 0;
             try FileManager.default.contentsOfDirectory(atPath: dirURL.relativePath).forEach {file in
-                print(file)
+                //print(file)
                 count += 1
             }
-            print("total files: \(count)")
+            //print("total files: \(count)")
         }
     } catch {
         print("Error creating directory : \(error)")

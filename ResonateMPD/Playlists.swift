@@ -69,6 +69,7 @@ struct Playlists: View {
     @State private var searchText = ""
     @State private var searchResults: [Playlist] = []
     @FocusState private var isSearchFocused: Bool
+    @State var isShowingStreamSheet = false
 
     private var isSearching: Bool {
         !searchText.isEmpty
@@ -125,6 +126,10 @@ struct Playlists: View {
                 }
             }
         )
+        .sheet(isPresented: $isShowingStreamSheet) {
+            StreamSheet(server: self.$server, connectionPool: self.$connectionPool)
+                .presentationDragIndicator(.visible)
+        }
     }
     
     @ViewBuilder
@@ -141,6 +146,27 @@ struct Playlists: View {
                     .foregroundStyle(.primary)
                 
                 Spacer()
+                Button(action: showStreamSheet) {
+                    Image(systemName: "badge.plus.radiowaves.forward")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(.white)
+                        .frame(width: 44, height: 44)
+                        .background(
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [.blue, .purple],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
+                        )
+                }
+                .buttonStyle(.plain)
+                .scaleEffect(1.0)
+                .animation(.easeInOut(duration: 0.1), value: false)
+
                 
                 Text("\(playlistsModel.playlists.count)")
                     .font(.title3)
@@ -245,6 +271,10 @@ struct Playlists: View {
         searchText = ""
         searchResults = []
         isSearchFocused = false
+    }
+
+    private func showStreamSheet() {
+        isShowingStreamSheet = true
     }
 
 }

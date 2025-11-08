@@ -137,7 +137,7 @@ struct Artists: View {
     
     @ViewBuilder
     private var artistsListView: some View {
-        if displayedArtists.isEmpty {
+        if displayedArtists.isEmpty || artistsModel.isLoading {
             emptyStateView
         } else {
             /*
@@ -286,7 +286,6 @@ class ArtistsModel: ObservableObject, ArtistsListener {
     
     @MainActor
     func fetchArtists() async {
-        print("fetching artists...")
         //guard let server = server else { return }
         guard let connectionPool = connectionPool else { return }
 
