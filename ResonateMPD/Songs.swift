@@ -42,20 +42,12 @@ struct Songs: View {
                 )
                 .ignoresSafeArea()
                 
-                ScrollView {
-                    VStack(spacing: 0) {
-                        header
-                        /*
-                         // Header with parallax effect
-                        GeometryReader { geometry in
-                            header
-                                .offset(y: geometry.frame(in: .global).minY > 0 ? -geometry.frame(in: .global).minY * 0.5 : 0)
-                                .scaleEffect(geometry.frame(in: .global).minY > 0 ? 1 + geometry.frame(in: .global).minY * 0.001 : 1)
-                        }
-                        .frame(height: 400)
-                        .clipped()
-                        */
-                        // Songs list
+                VStack(spacing: 0) {
+                    // Fixed header — does not scroll
+                    header
+                    
+                    // Scrollable songs list only
+                    ScrollView {
                         LazyVStack(spacing: 8) {
                             ForEach(model.songs.indices, id: \.self) { index in
                                 let song = model.songs[index]
@@ -76,9 +68,9 @@ struct Songs: View {
                         // Bottom spacing
                         Color.clear.frame(height: 50)
                     }
-                }
-                .refreshable {
-                    await model.fetchSongs(artist: artist, album: album)
+                    .refreshable {
+                        await model.fetchSongs(artist: artist, album: album)
+                    }
                 }
                 
                 // Loading overlay
@@ -120,7 +112,7 @@ struct Songs: View {
                 loadAlbumArt(album: album)?
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 200, height: 200)
+                    .frame(width: 150, height: 150)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
