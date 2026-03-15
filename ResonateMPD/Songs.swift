@@ -13,6 +13,7 @@ struct Songs: View {
     @State var selectedSongs: [Song]
     @State private var headerOffset: CGFloat = 0
     @State private var isLoading = true
+    @State private var path = NavigationPath()
 
     let server: MPDServer
     let connectionPool: MPDConnectionPool
@@ -28,7 +29,7 @@ struct Songs: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ZStack {
                 // Background gradient
                 LinearGradient(
@@ -99,6 +100,9 @@ struct Songs: View {
                     isLoading = false
                 }
             }
+        }
+        .onChange(of: server) {
+            path = NavigationPath()
         }
     }
     
@@ -186,8 +190,8 @@ struct Songs: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .shadow(color: Color.blue.opacity(0.3), radius: 8, x: 0, y: 4)
             }
-            .buttonStyle(PressedButtonStyle())
-            
+            .buttonStyle(ScaleButtonStyle())
+
             // Playlist button
             Button(action: playlistAllSelected) {
                 HStack(spacing: 8) {
@@ -208,7 +212,7 @@ struct Songs: View {
                         )
                 )
             }
-            .buttonStyle(PressedButtonStyle())
+            .buttonStyle(ScaleButtonStyle())
         }
         .padding(.horizontal, 20)
     }
@@ -238,7 +242,13 @@ struct Songs: View {
     @ViewBuilder
     private func contextMenuItems(for song: Song) -> some View {
         Button {
-            //let client = AddSongsToQueue(host: self.server.host, port: self.server.port)
+            let client = AddSongsToQueueHandler(connectionPool: connectionPool)
+            client.addSongs(songs: [song], autoplay: true)
+        } label: {
+            Label("Play Now", systemImage: "play.circle.fill")
+        }
+        
+        Button {
             let client = AddSongsToQueueHandler(connectionPool: connectionPool)
             client.addSongs(songs: [song])
         } label: {
@@ -252,16 +262,6 @@ struct Songs: View {
         }
         
         Divider()
-        
-        Button {
-            // Play song immediately
-            //let client = AddSongsToQueue(host: self.server.host, port: self.server.port)
-            let client = AddSongsToQueueHandler(connectionPool: connectionPool)
-            client.addSongs(songs: [song])
-            // Add play command here
-        } label: {
-            Label("Play Now", systemImage: "play.circle.fill")
-        }
         
         Button {
             Task {

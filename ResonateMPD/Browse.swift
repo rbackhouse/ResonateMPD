@@ -12,7 +12,8 @@ struct Browse: View {
     @Binding var connectionPool: MPDConnectionPool
 
     @State private var visibility: NavigationSplitViewVisibility = .all
-    @StateObject private var artistsModel = ArtistsModel()
+    //@StateObject private var artistsModel = ArtistsModel()
+    @StateObject private var artistsModel = AltArtistsModel()
     @StateObject private var albumsModel = AlbumsModel()
     @StateObject private var genresModel = GenresModel()
     @StateObject private var playlistsModel = PlaylistsModel()

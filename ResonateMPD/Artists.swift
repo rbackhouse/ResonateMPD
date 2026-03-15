@@ -12,11 +12,13 @@ struct Artists: View {
     @Binding var server: MPDServer
     @Binding var connectionPool: MPDConnectionPool
 
-    @EnvironmentObject var artistsModel: ArtistsModel
-    
+    //@EnvironmentObject var artistsModel: ArtistsModel
+    @EnvironmentObject var artistsModel: AltArtistsModel
+
     @State private var searchQuery: String = ""
     @State private var searchResults: [Artist] = []
     @FocusState private var isSearchFocused: Bool
+    @State private var path = NavigationPath()
     
     private var isSearching: Bool {
         !searchQuery.isEmpty
@@ -43,7 +45,7 @@ struct Artists: View {
     }
     
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 // Enhanced Search Header
                 searchHeaderView
@@ -51,7 +53,6 @@ struct Artists: View {
                 // Artists List
                 artistsListView
             }
-            .background(Color(.systemGroupedBackground))
         }
         .refreshable {
             await artistsModel.fetchArtists()
@@ -62,6 +63,10 @@ struct Artists: View {
                     await artistsModel.fetchArtists()
                 }
             }
+        }
+        .onChange(of: server) {
+            print("Artists: Server changed")
+            path = NavigationPath()
         }
     }
     
@@ -140,25 +145,6 @@ struct Artists: View {
         if displayedArtists.isEmpty || artistsModel.isLoading {
             emptyStateView
         } else {
-            /*
-            ScrollView {
-                LazyVStack(spacing: 1) {
-                    ForEach(displayedArtists) { artist in
-                        NavigationLink(destination: ArtistAlbums(artist, server: server)) {
-                            EnhancedArtistCell(artist: artist, artwork: loadAlbumArtForArtist(artist: artist))
-                        }
-                        .buttonStyle(.plain)
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-            .scrollIndicators(.hidden)
-            .refreshable {
-                await artistsModel.fetchArtists()
-            }
-             */
             List {
                 ForEach(displayedArtists) { artist in
                     NavigationLink(destination: ArtistAlbums(artist, server: server, connectionPool: connectionPool)) {
@@ -247,6 +233,10 @@ struct EnhancedArtistCell: View {
                     .font(.system(size: 17, weight: .medium))
                     .foregroundColor(.primary)
                     .lineLimit(1)
+                Text("Number of Albums: \(artist.albumCount)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
             Spacer()
             /*
@@ -286,13 +276,11 @@ class ArtistsModel: ObservableObject, ArtistsListener {
     
     @MainActor
     func fetchArtists() async {
-        //guard let server = server else { return }
         guard let connectionPool = connectionPool else { return }
 
         isLoading = true
         error = nil
         
-        //let client = GetAllArtistsClient(host: server.host, port: server.port)
         let client = GetAllArtistsHandler(connectionPool: connectionPool)
 
         client.getAllArtists(listener: self)
@@ -315,6 +303,56 @@ class ArtistsModel: ObservableObject, ArtistsListener {
         }
     }
 }
+
+class AltArtistsModel: ObservableObject, AlbumsListener {
+    @Published var artists: [Artist] = []
+    @Published var isLoading: Bool = false
+    @Published var error: String?
+    
+    var server: MPDServer?
+    
+    func setServer(server: MPDServer) {
+        self.server = server
+    }
+    
+    var connectionPool: MPDConnectionPool? = nil
+
+    func setConnectionPool(connectionPool: MPDConnectionPool) {
+        self.connectionPool = connectionPool
+    }
+    
+    @MainActor
+    func fetchArtists() async {
+        guard let connectionPool = connectionPool else { return }
+
+        isLoading = true
+        error = nil
+        
+        let client = GetAllAlbumsHandler(connectionPool: connectionPool)
+        client.getAllAlbums(listener: self)
+    }
+    
+    func onArtistsReceived(_ artists: [Artist]) {
+        Task { @MainActor in
+            withAnimation(.easeInOut(duration: 0.3)) {
+                self.artists = artists.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                self.isLoading = false
+            }
+        }
+    }
+    
+    func onAlbumsReceived(_ albums: [Album]) {
+    }
+    
+    func onError(_ error: String) {
+        Task { @MainActor in
+            self.error = error
+            self.isLoading = false
+            ErrorModel.shared.showError(error)
+        }
+    }
+}
+
 
 // MARK: - Extensions for better UX
 extension Artists {

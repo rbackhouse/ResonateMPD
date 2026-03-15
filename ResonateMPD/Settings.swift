@@ -14,6 +14,7 @@ struct Settings: View {
     @Binding var isShowingSheet: Bool
     @StateObject private var settingsModel = SettingsModel()
     @State var isShowingAlbumArtSheet = false
+    @State var isShowingOutputsSheet = false
 
     var body: some View {
         headerView
@@ -103,6 +104,16 @@ struct Settings: View {
                                 .fill(Color.blue)
                         )
                         .foregroundColor(.white)
+                        Button("Outputs") {
+                            isShowingOutputsSheet = true
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10)
+                                .fill(Color.blue)
+                        )
+                        .foregroundColor(.white)
                         Button("Album Art") {
                             isShowingAlbumArtSheet = true
                         }
@@ -133,6 +144,10 @@ struct Settings: View {
         }
         .sheet(isPresented: $isShowingAlbumArtSheet) {
             AlbumArtSheet(server: self.$server, connectionPool: self.$connectionPool)
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $isShowingOutputsSheet) {
+            Outputs(server: self.$server, connectionPool: self.$connectionPool)
                 .presentationDragIndicator(.visible)
         }
     }

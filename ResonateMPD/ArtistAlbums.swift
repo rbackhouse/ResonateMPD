@@ -13,7 +13,8 @@ struct ArtistAlbums: View {
     @State private var searchQuery: String = ""
     @State var searchResults: [Album] = []
     @State private var isLoading = false
-    
+    @State private var path = NavigationPath()
+
     let server: MPDServer
     let connectionPool: MPDConnectionPool
     let artist: Artist
@@ -45,7 +46,7 @@ struct ArtistAlbums: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 // Header Section
                 headerSection
@@ -65,6 +66,9 @@ struct ArtistAlbums: View {
                 await model.fetchAlbums(artist: artist)
                 isLoading = false
             }
+        }
+        .onChange(of: server) {
+            path = NavigationPath()
         }
     }
     
@@ -277,6 +281,9 @@ class ArtistAlbumsModel: ObservableObject, AlbumsListener {
                 self.albums = albums.sorted { $0.name < $1.name }
             }
         }
+    }
+    
+    func onArtistsReceived(_ artists: [Artist]) {
     }
     
     func onError(_ error: String) {

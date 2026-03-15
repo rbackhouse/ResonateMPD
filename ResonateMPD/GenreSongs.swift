@@ -11,6 +11,7 @@ struct GenreSongs: View {
     @StateObject private var model = GenreSongsModel()
     @State var isShowingPlaylistSheet = false
     @State var selectedSongs: [Song]
+    @State private var path = NavigationPath()
 
     let server: MPDServer
     let connectionPool: MPDConnectionPool
@@ -30,7 +31,7 @@ struct GenreSongs: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 searchHeader
 
@@ -93,6 +94,9 @@ struct GenreSongs: View {
             Task {
                 await model.fetchSongs(genre: genre)
             }
+        }
+        .onChange(of: server) {
+            path = NavigationPath()
         }
     }
     
@@ -247,13 +251,13 @@ struct GenreSongRowView: View {
         }
         .contextMenu {
             Button(action: {
-                // Play next
+                let client = AddSongsToQueueHandler(connectionPool: connectionPool)
+                client.addSongs(songs: [song], autoplay: true)
             }) {
-                Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                Label("Play Now", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
             
             Button(action: {
-                //let client = AddSongsToQueue(host: self.server.host, port: self.server.port)
                 let client = AddSongsToQueueHandler(connectionPool: self.connectionPool)
                 client.addSongs(songs: [song])
             }) {
@@ -266,19 +270,7 @@ struct GenreSongRowView: View {
                 playlistSelected(song: song)
             }) {
                 Label("Add to Playlist", systemImage: "music.note.list")
-            }
-            
-            Button(action: {
-                // Show album
-            }) {
-                Label("Show Album", systemImage: "square.stack")
-            }
-            
-            Button(action: {
-                // Show artist
-            }) {
-                Label("Show Artist", systemImage: "person.crop.square")
-            }
+            }            
         }
     }
     
@@ -321,8 +313,8 @@ struct AlbumArtworkView: View {
 struct ScaleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.9 : 1.0)
-            .animation(.easeInOut(duration: 0.1), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed ? 0.5 : 1.0)
+            .animation(.easeInOut(duration: 0.5), value: configuration.isPressed)
     }
 }
 

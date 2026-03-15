@@ -15,6 +15,11 @@ protocol MPDAlbumArtListener {
     func onError(err: String)
 }
 
+enum LoadingState: String, CaseIterable, Identifiable {
+    case idle, connecting, loading
+    var id: Self { self }
+}
+
 class MPDAlbumArtConnection {
     var host: String = ""
     var port: Int = 6600
@@ -43,12 +48,18 @@ class MPDAlbumArtConnection {
         print("MPD album art client connected to \(host):\(port)")
     }
     
-    func getAlbumArtData(_ uri: String, offset: Int) throws {
-        var message = "albumart "
+    func getAlbumArtData(_ uri: String, offset: Int, isEmbedded: Bool) throws {
+        var message = ""
+        if isEmbedded {
+            message.append("readpicture ")
+        } else {
+            message.append("albumart ")
+        }
         message.append("\"\(uri)\"")
         message.append(" ")
         message.append(String(offset))
         message.append("\n")
+        print(message)
         var command: String = "command_list_begin\n"
         command += "binarylimit 524288\n"
         command += message
@@ -155,6 +166,15 @@ final class AlbumArtMsgHandler: ChannelInboundHandler {
     ) {
         let input = self.unwrapInboundIn(data)
         let bytes = input.getBytes(at: 0, length: input.readableBytes)
+        if self.buffer.isEmpty &&  bytes?.count == 3 {
+            let b1 = bytes![2];
+            let b2 = bytes![1];
+            let b3 = bytes![0];
+            if (b1 == 0x0a && b2 == 0x4b && b3 == 0x4f) {
+                delegate?.onError(err: "No Data")
+                return
+            }
+        }
         self.buffer.append(contentsOf: bytes ?? [])
         //print("bytes read: \((bytes ?? []).count) total: \(self.buffer.count)")
         findBinary()
@@ -217,10 +237,13 @@ class AlbumArtModel: ObservableObject, MPDAlbumArtListener {
     var connection: MPDAlbumArtConnection?
     var albums: [(album:Album, uri:String)] = []
     var current: CurrentAlbumArt? = nil
+    var downloadType: DownloadType = DownloadType.dirfile
+
     @Published var currentAlbum: Album? = nil
     @Published var size: Int = 0
     @Published var total: Int = 0
-    @Published var isRunning: Bool = false
+    @Published var loadingState: LoadingState = .idle
+
     @Published var listCount: Int = 0
     
     func setServer(server: MPDServer) {
@@ -228,13 +251,12 @@ class AlbumArtModel: ObservableObject, MPDAlbumArtListener {
     }
 
     func loadSingle(uri: String, album: Album) {
-        isRunning = true
         loadForAlbums(albums: [(album:album, uri:uri)])
     }
     
     func loadForAlbums(albums: [(album:Album, uri:String)]) {
+        loadingState = .connecting
         guard let conn = self.connection else { return }
-        isRunning = true
         self.albums = albums
         let album = self.albums.remove(at: 0)
         currentAlbum = album.album
@@ -253,9 +275,11 @@ class AlbumArtModel: ObservableObject, MPDAlbumArtListener {
     func onInit(version: String) {
         guard let c = current else { return }
         guard let conn = self.connection else { return }
-
+        Task { @MainActor in
+            loadingState = .loading
+        }
         do {
-            try conn.getAlbumArtData(c.uri, offset: c.offset)
+            try conn.getAlbumArtData(c.uri, offset: c.offset, isEmbedded: downloadType == DownloadType.embedded)
         } catch {
             print(error)
         }
@@ -283,7 +307,7 @@ class AlbumArtModel: ObservableObject, MPDAlbumArtListener {
         //print("size = \(c.metaSize), binarySize = \(binarySize) offset = \(c.offset)")
         if (c.offset < c.metaSize) {
             do {
-                try conn.getAlbumArtData(c.uri, offset: c.offset)
+                try conn.getAlbumArtData(c.uri, offset: c.offset, isEmbedded: downloadType == DownloadType.embedded)
             } catch {
                 print(error)
             }
@@ -328,12 +352,12 @@ class AlbumArtModel: ObservableObject, MPDAlbumArtListener {
                 listCount = self.albums.count
                 currentAlbum = album.album
                 current = CurrentAlbumArt(uri: album.uri, album: album.album)
-                try conn.getAlbumArtData(album.uri, offset: 0)
+                try conn.getAlbumArtData(album.uri, offset: 0, isEmbedded: downloadType == DownloadType.embedded)
             }
         } else {
             do {
                 Task { @MainActor in
-                    isRunning = false
+                    loadingState = .idle
                 }
                 let _ = try conn.disconnect()
             } catch {
@@ -352,12 +376,12 @@ class AlbumArtModel: ObservableObject, MPDAlbumArtListener {
                 listCount = self.albums.count
                 currentAlbum = album.album
                 current = CurrentAlbumArt(uri: album.uri, album: album.album)
-                try conn.getAlbumArtData(album.uri, offset: 0)
+                try conn.getAlbumArtData(album.uri, offset: 0, isEmbedded: downloadType == DownloadType.embedded)
             }
         } else {
             do {
                 Task { @MainActor in
-                    isRunning = false
+                    loadingState = .idle
                 }
                 let _ = try conn.disconnect()
             } catch {

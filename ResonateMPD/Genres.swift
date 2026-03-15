@@ -16,7 +16,8 @@ struct Genres: View {
     @State private var searchQuery: String = ""
     @State private var searchResults: [Genre] = []
     @FocusState private var isSearchFocused: Bool
-    
+    @State private var path = NavigationPath()
+
     private var isSearching: Bool {
         !searchQuery.isEmpty
     }
@@ -30,7 +31,7 @@ struct Genres: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 searchHeader
                 
@@ -51,6 +52,9 @@ struct Genres: View {
                     await genresModel.fetchAGenres()
                 }
             }
+        }
+        .onChange(of: server) {
+            path = NavigationPath()
         }
     }
     
@@ -259,21 +263,7 @@ struct GenreRowView: View {
         
         NavigationLink(destination: GenreSongs(selectedSongs: [], server: server, connectionPool: connectionPool, genre: genre)) {
             Label("View Songs", systemImage: "music.note")
-        }
-        
-        Divider()
-        
-        Button {
-            // Add to queue functionality
-        } label: {
-            Label("Add to Queue", systemImage: "plus")
-        }
-        
-        Button {
-            // Play now functionality
-        } label: {
-            Label("Play Now", systemImage: "play.fill")
-        }
+        }        
     }
 }
 

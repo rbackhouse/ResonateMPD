@@ -17,6 +17,7 @@ struct Albums: View {
     @State private var searchQuery: String = ""
     @State var searchResults: [Album] = []
     @FocusState private var isSearchFocused: Bool
+    @State private var path = NavigationPath()
 
     var isSearching: Bool {
         return !searchQuery.isEmpty
@@ -36,7 +37,7 @@ struct Albums: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 // Enhanced Header
                 VStack(spacing: 16) {
@@ -127,7 +128,7 @@ struct Albums: View {
                         if isSearching {
                             ForEach(searchResults) { album in
                                 NavigationLink(destination: Songs(
-                                    artist: Artist(id: UUID(), name: album.artist, tags: []),
+                                    artist: Artist(id: UUID(), name: album.artist, tags: [], albumCount: 0),
                                     album: album,
                                     server: server,
                                     connectionPool: connectionPool
@@ -140,7 +141,7 @@ struct Albums: View {
                         } else {
                             ForEach(albumsModel.albums) { album in
                                 NavigationLink(destination: Songs(
-                                    artist: Artist(id: UUID(), name: album.artist, tags: []),
+                                    artist: Artist(id: UUID(), name: album.artist, tags: [], albumCount: 0),
                                     album: album,
                                     server: server,
                                     connectionPool: connectionPool
@@ -171,6 +172,9 @@ struct Albums: View {
                     await albumsModel.fetchAlbums()
                 }
             }
+        }
+        .onChange(of: server) {
+            path = NavigationPath()
         }
     }
     
@@ -294,14 +298,6 @@ class AlbumsModel: ObservableObject, AlbumsListener {
     }
     
     func fetchAlbums() async {
-        print("fetching albums...")
-
-        /*
-        guard let server = server else {
-            await ErrorModel.shared.showError("MPD Server not set")
-            return
-        }
-        */
         guard let connectionPool = connectionPool else {
             await ErrorModel.shared.showError("MPD Connection Pool not set")
             return
@@ -311,10 +307,6 @@ class AlbumsModel: ObservableObject, AlbumsListener {
             self.isLoading = true
         }
         
-        //let client = GetAllAlbumsClient(
-        //    host: server.host,
-        //    port: server.port
-        //)
         let client = GetAllAlbumsHandler(connectionPool: connectionPool)
         client.getAllAlbums(listener: self)
     }
@@ -328,6 +320,12 @@ class AlbumsModel: ObservableObject, AlbumsListener {
         }
     }
     
+    func onArtistsReceived(_ artists: [Artist]) {
+        for artist in artists {
+            print("Artist: \(artist.name) Album Count: \(artist.albumCount)")
+        }
+    }
+
     func onError(_ error: String) {
         Task { @MainActor in
             self.isLoading = false

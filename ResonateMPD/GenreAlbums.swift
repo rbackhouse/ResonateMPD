@@ -11,7 +11,8 @@ struct GenreAlbums: View {
     @State private var searchQuery: String = ""
     @State private var searchResults: [Album] = []
     @FocusState private var isSearchFocused: Bool
-    
+    @State private var path = NavigationPath()
+
     let genre: Genre
     let server: MPDServer
     let connectionPool: MPDConnectionPool
@@ -153,7 +154,7 @@ struct GenreAlbums: View {
     }
     
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 headerView
                 
@@ -164,7 +165,7 @@ struct GenreAlbums: View {
                     List {
                         ForEach(displayedAlbums) { album in
                             NavigationLink(destination: Songs(
-                                artist: Artist(id: UUID(), name: album.artist, tags: []),
+                                artist: Artist(id: UUID(), name: album.artist, tags: [], albumCount: 0),
                                 album: album,
                                 server: server,
                                 connectionPool: connectionPool
@@ -183,13 +184,16 @@ struct GenreAlbums: View {
             }
             .background(Color(UIColor.systemGroupedBackground))
         }
+        .onChange(of: server) {
+            path = NavigationPath()
+        }
     }
     
     private func destinationView(for album: Album) -> some View {
         if isSearching {
             // When searching, go to individual album songs
             return AnyView(Songs(
-                artist: Artist(id: UUID(), name: album.artist, tags: []),
+                artist: Artist(id: UUID(), name: album.artist, tags: [], albumCount: 0),
                 album: album,
                 server: server,
                 connectionPool: connectionPool

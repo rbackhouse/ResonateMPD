@@ -56,7 +56,7 @@ struct Artist : Identifiable {
     var id: UUID
     var name: String
     var tags: [String]
-    //var artwork: Artwork
+    var albumCount: Int
 }
 
 struct Album : Identifiable {
@@ -148,6 +148,11 @@ enum ReplayGain: String, CaseIterable, Identifiable {
     var id: Self { self }
 }
 
+enum DownloadType: String, CaseIterable, Identifiable {
+    case dirfile, embedded
+    var id: Self { self }
+}
+
 struct MPDSettings: Identifiable {
     var id: UUID
     var repeatMode: Bool
@@ -156,6 +161,14 @@ struct MPDSettings: Identifiable {
     var consumeMode: ConsumeMode
     var crossfade: Int
     var replayGainMode: ReplayGain
+}
+
+struct Output: Identifiable {
+    var id: UUID
+    var outputId: String
+    var name: String
+    var enabled: Bool
+    var plugin: String
 }
 
 protocol ErrorListener {
@@ -168,6 +181,7 @@ protocol ArtistsListener: ErrorListener {
 
 protocol AlbumsListener: ErrorListener {
     func onAlbumsReceived(_ albums: [Album])
+    func onArtistsReceived(_ artists: [Artist])
 }
 
 protocol PlaylistsListener: ErrorListener {
@@ -208,4 +222,8 @@ protocol SettingsListener: ErrorListener {
 
 protocol AlbumArtistFileListener: ErrorListener {
     func onComplete(details: [(album:Album, uri:String)])
+}
+
+protocol OutputsListener: ErrorListener {
+    func onOutputs(outputs: [Output])
 }

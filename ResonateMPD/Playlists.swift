@@ -109,10 +109,8 @@ struct Playlists: View {
             await playlistsModel.fetchPlaylists()
         }
         .onAppear {
-            if playlistsModel.playlists.isEmpty {
-                Task {
-                    await playlistsModel.fetchPlaylists()
-                }
+            Task {
+                await playlistsModel.fetchPlaylists()
             }
         }
         .overlay(
@@ -129,6 +127,11 @@ struct Playlists: View {
         .sheet(isPresented: $isShowingStreamSheet) {
             StreamSheet(server: self.$server, connectionPool: self.$connectionPool)
                 .presentationDragIndicator(.visible)
+                .onDisappear {
+                    Task {
+                        await playlistsModel.fetchPlaylists()
+                    }
+                }
         }
     }
     
@@ -296,12 +299,6 @@ class PlaylistsModel: ObservableObject, PlaylistsListener {
     
     func fetchPlaylists() async {
         print("fetching playlists...")
-        /*
-        guard let server = server else {
-            await ErrorModel.shared.showError("MPD Server not set")
-            return
-        }
-         */
         guard let connectionPool = connectionPool else {
             await ErrorModel.shared.showError("MPD Connection Pool not set")
             return
@@ -311,7 +308,6 @@ class PlaylistsModel: ObservableObject, PlaylistsListener {
             self.isLoading = true
         }
         
-        //let client = GetAllPlaylistsClient(host: server.host, port: server.port)
         let client = GetAllPlaylistsHandler(connectionPool: connectionPool)
         client.getAllPlaylists(listener: self)
     }

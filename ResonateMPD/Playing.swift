@@ -6,6 +6,13 @@
 //
 
 import SwiftUI
+import UIKit
+
+enum EditingState {
+    case idle
+    case started
+    case stopped
+}
 
 struct Playing: View {
     @Binding var server: MPDServer
@@ -18,11 +25,35 @@ struct Playing: View {
     @State private var volumeValue: Float = 0.0
     @State private var isShowingQueue = false
     @State private var timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    @State private var isEditingVolume = false
-    @State private var isEditingProgress = false
+    @State private var isEditingVolume: EditingState = .idle
+    @State private var isEditingProgress:EditingState = .idle
     @State private var isVisible = false
     @Environment(\.scenePhase) private var scenePhase
-
+    var albumArtWidth: CGFloat {
+        let idiom = UIDevice.current.userInterfaceIdiom
+        switch idiom {
+        case .phone:
+            if UIScreen.main.bounds.width < 380 {
+                return 180
+            } else {
+                return 250
+            }
+        case .pad:
+            return 250
+        case .unspecified:
+            return UIScreen.main.bounds.width - 150
+        case .tv:
+            return UIScreen.main.bounds.width - 150
+        case .carPlay:
+            return UIScreen.main.bounds.width - 150
+        case .mac:
+            return UIScreen.main.bounds.width - 150
+        case .vision:
+            return UIScreen.main.bounds.width - 150
+        @unknown default:
+            fatalError()
+        }
+    }
     var body: some View {
         VStack(spacing: 0) {
             headerSection
@@ -156,9 +187,7 @@ private extension Playing {
                         .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
                 )
         }
-        .buttonStyle(.plain)
-        .scaleEffect(1.0)
-        .animation(.easeInOut(duration: 0.1), value: false)
+        .buttonStyle(ScaleButtonStyle())
     }
 
     // MARK: - Flip Button
@@ -180,9 +209,7 @@ private extension Playing {
                         .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
                 )
         }
-        .buttonStyle(.plain)
-        .scaleEffect(1.0)
-        .animation(.easeInOut(duration: 0.1), value: false)
+        .buttonStyle(ScaleButtonStyle())
     }
 
     var contentSection: some View {
@@ -251,7 +278,8 @@ private extension Playing {
                     id: UUID(),
                     name: statusModel.status?.currentSong.album ?? "",
                     artist: statusModel.status?.currentSong.artist ?? ""
-                )
+                ),
+                albumArtWidth: self.albumArtWidth
             )
             
             SongInfoView(status: statusModel.status)
@@ -274,11 +302,11 @@ private extension Playing {
                     .font(.caption)
                     .foregroundColor(.secondary)
             } onEditingChanged: { editing in
-                if isEditingProgress && !editing {
+                if isEditingProgress == .started && !editing {
                     let client = RunCommandHandler(connectionPool: connectionPool)
-                    client.seek(sliderValue, listener: RunCommandError())
+                    client.seek(sliderValue, listener: RunCommandError(), cmdlistener: nil)
                 }
-                isEditingProgress = editing
+                isEditingProgress = editing ? .started : .stopped
             }
             .onAppear {
                 UISlider.appearance().setThumbImage(UIImage(systemName: "circle.fill"), for: .normal)
@@ -301,11 +329,11 @@ private extension Playing {
                 Image(systemName: "volume.3.fill")
                     .foregroundColor(.secondary)
             } onEditingChanged: { editing in
-                if isEditingVolume && !editing {
+                if isEditingVolume == .started && !editing {
                     let client = RunCommandHandler(connectionPool: connectionPool)
-                    client.setVolume(Int(volumeValue), listener: RunCommandError())
+                    client.setVolume(Int(volumeValue), listener: RunCommandError(), cmdlistener: nil)
                 }
-                isEditingVolume = editing
+                isEditingVolume = editing ? .started : .stopped
             }
             .controlSize(.small)
         }
@@ -338,16 +366,39 @@ private extension Playing {
         }
         
         Button {
+            let prev = self.queueModel.getPrevious(song: song)
+            if prev != nil {
+                let client = QueueCommandHandler(connectionPool: connectionPool)
+                client.move(song.qid, to: prev!.qid)
+                Task {
+                    await queueModel.fetchQueue(playlistname: nil)
+                }
+            }
         } label: {
             Label("Move Up", systemImage: "arrow.up")
         }
                 
         Button {
+            let next = self.queueModel.getNext(song: song)
+            if next != nil {
+                let client = QueueCommandHandler(connectionPool: connectionPool)
+                client.move(song.qid, to: next!.qid)
+                Task {
+                    await queueModel.fetchQueue(playlistname: nil)
+                }
+            }
         } label: {
             Label("Move Down", systemImage: "arrow.down")
         }
         
         Button {
+            if self.queueModel.current != nil {
+                let client = QueueCommandHandler(connectionPool: connectionPool)
+                client.move(song.qid, to: self.queueModel.current!.qid)
+                Task {
+                    await queueModel.fetchQueue(playlistname: nil)
+                }
+            }
         } label: {
             Label("Move After Current", systemImage: "arrow.down.to.line")
         }
@@ -418,7 +469,7 @@ private struct QueueRowView: View {
 
 private struct AlbumArtView: View {
     let album: Album
-    
+    let albumArtWidth: CGFloat
     var body: some View {
         Group {
             if let albumArt = loadAlbumArt(album: album) {
@@ -430,7 +481,7 @@ private struct AlbumArtView: View {
                     .fill(Color.gray.opacity(0.3))
             }
         }
-        .frame(width: 250, height: 250)
+        .frame(width: albumArtWidth, height: albumArtWidth)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .shadow(radius: 8)
     }
@@ -456,6 +507,10 @@ private struct SongInfoView: View {
             
             if let audio = status?.audio, !audio.isEmpty {
                 Text(audio)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else {
+                Text(" ")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -490,9 +545,7 @@ private struct ControlButton: View {
                         .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
                 )
         }
-        .buttonStyle(.plain)
-        .scaleEffect(1.0)
-        .animation(.easeInOut(duration: 0.1), value: false)
+        .buttonStyle(ScaleButtonStyle())
     }
 }
 
@@ -518,9 +571,7 @@ private struct PlayPauseButton: View {
                         .shadow(color: .blue.opacity(0.3), radius: 8, x: 0, y: 4)
                 )
         }
-        .buttonStyle(.plain)
-        .scaleEffect(1.0)
-        .animation(.easeInOut(duration: 0.1), value: isPlaying)
+        .buttonStyle(ScaleButtonStyle())
     }
 }
 
@@ -563,9 +614,9 @@ private struct MoreMenu: View {
     }
     
     private func clearQueue() {
-        //let client = RunCommand(host: server.host, port: server.port)
         let client = RunCommandHandler(connectionPool: connectionPool)
         client.clear(listener: RunCommandError())
+        queueModel.setCurrent(currentPosition: -1, currentId: -1)
         Task {
             await queueModel.fetchQueue(playlistname: nil)
         }
@@ -592,11 +643,18 @@ private extension Playing {
         Task {
             await statusModel.getStatus()
             queueModel.setCurrent(currentPosition: statusModel.status?.currentSong.position ?? -1, currentId: statusModel.status?.currentSong.qid ?? -1)
-            if !isEditingVolume {
+            if isEditingVolume == .idle {
                 volumeValue = Float(statusModel.status?.volume ?? 0)
+                //print("volumeValue: \(volumeValue)")
+            } else if isEditingVolume == .stopped {
+                isEditingVolume = .idle
             }
-            if !isEditingProgress {
+            
+            if isEditingProgress == .idle {
                 sliderValue = statusModel.status?.elapsed ?? 0
+                //print("sliderValue: \(sliderValue)")
+            } else if isEditingProgress == .stopped {
+                isEditingProgress = .idle
             }
         }
     }
@@ -677,6 +735,24 @@ class QueueModel: ObservableObject, QueueListener, CommandListener {
         }
     }
     
+    func getPrevious(song: Song) -> Song? {
+        for (index, s) in songs.enumerated() {
+            if s.qid == song.qid  && index > 0 {
+                return songs[index - 1]
+            }
+        }
+        return nil
+    }
+
+    func getNext(song: Song) -> Song? {
+        for (index, s) in songs.enumerated() {
+            if s.qid == song.qid && index < songs.count - 1 {
+                return songs[index + 1]
+            }
+        }
+        return nil
+    }
+
     var connectionPool: MPDConnectionPool? = nil
 
     func setConnectionPool(connectionPool: MPDConnectionPool) {
@@ -704,6 +780,12 @@ class QueueModel: ObservableObject, QueueListener, CommandListener {
     }
 
     func onQueueReceived(_ songs: [Song]) {
+        if current != nil {
+            print("current \(current!.title) :  \(current!.qid)")
+        }
+        for s in songs {
+            print("\(s.title) :  \(s.qid)")
+        }
         Task { @MainActor in
             self.songs = songs
             history = []

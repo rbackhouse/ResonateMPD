@@ -34,9 +34,22 @@ struct AlbumArtSheet: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal)
+                        
+                        Picker("Download Type", selection:Binding(
+                            get: { model.downloadType },
+                            set: { newValue in withAnimation {
+                                model.downloadType = newValue
+                            }}
+                        )) {
+                            Text("File").tag(DownloadType.dirfile)
+                            Text("Embedded").tag(DownloadType.embedded)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal)
+                        .padding(.top, 8)
                     }
                     .padding(.top)
-                    
+
                     // Stats Section
                     HStack(spacing: 20) {
                         AAStatCard(
@@ -60,7 +73,7 @@ struct AlbumArtSheet: View {
                     .padding(.horizontal)
                     
                     // Current Progress Section
-                    if model.isRunning || model.currentAlbum != nil {
+                    if model.loadingState == .loading || model.currentAlbum != nil {
                         VStack(spacing: 16) {
                             Text("Current Progress")
                                 .font(.headline)
@@ -80,7 +93,7 @@ struct AlbumArtSheet: View {
                                     
                                     Spacer()
                                     
-                                    if model.isRunning {
+                                    if model.loadingState == .loading {
                                         ProgressView()
                                             .scaleEffect(0.8)
                                     }
@@ -132,7 +145,7 @@ struct AlbumArtSheet: View {
                     VStack(spacing: 16) {
                         Button(action: {
                             withAnimation(.easeInOut(duration: 0.2)) {
-                                if model.isRunning {
+                                if model.loadingState == .loading {
                                     model.stop()
                                 } else {
                                     model.loadForAlbums(albums: aafModel.details)
@@ -140,9 +153,9 @@ struct AlbumArtSheet: View {
                             }
                         }) {
                             HStack {
-                                Image(systemName: model.isRunning ? "stop.fill" : "play.fill")
+                                Image(systemName: model.loadingState == .loading ? "stop.fill" : "play.fill")
                                     .font(.headline)
-                                Text(model.isRunning ? "Stop Download" : "Start Download")
+                                Text(buttonText(model.loadingState))
                                     .font(.headline)
                                     .fontWeight(.semibold)
                             }
@@ -150,12 +163,12 @@ struct AlbumArtSheet: View {
                             .padding()
                             .background(
                                 RoundedRectangle(cornerRadius: 12)
-                                    .fill(model.isRunning ? Color.red : Color.blue)
+                                    .fill(model.loadingState == .loading ? Color.red : Color.blue)
                             )
                             .foregroundColor(.white)
                         }
-                        .disabled(aafModel.isLoading || (aafModel.details.isEmpty && !model.isRunning))
-                        .animation(.easeInOut(duration: 0.2), value: model.isRunning)                        
+                        .disabled(aafModel.isLoading || (aafModel.details.isEmpty && model.loadingState == .idle))
+                        .animation(.easeInOut(duration: 0.2), value: model.loadingState == .loading)
                     }
                     .padding(.horizontal)
                     
@@ -168,7 +181,7 @@ struct AlbumArtSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding()
-                    } else if aafModel.details.isEmpty && !model.isRunning {
+                    } else if aafModel.details.isEmpty && model.loadingState == .idle {
                         VStack(spacing: 12) {
                             Image(systemName: "checkmark.circle")
                                 .font(.system(size: 32))
@@ -235,6 +248,18 @@ struct AAStatCard: View {
             RoundedRectangle(cornerRadius: 12)
                 .fill(Color(.systemGray6))
         )
+    }
+}
+
+private func buttonText(_ loadingState: LoadingState) -> String {
+    print("Loading State: \(loadingState)")
+    switch loadingState {
+    case .idle:
+        return "Start Download"
+    case .connecting:
+        return "Connecting..."
+    case .loading:
+        return "Stop Download"
     }
 }
 

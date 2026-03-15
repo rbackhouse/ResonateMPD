@@ -45,7 +45,6 @@ struct PlaylistDetails: View {
                         )
                         .padding(.horizontal, 16)
                         .padding(.top, 8)
-                    
                     // Songs list
                     if model.songs.isEmpty {
                         emptyStateView
@@ -131,7 +130,16 @@ struct PlaylistDetails: View {
                 }
                 .scaleEffect(animateButtons ? 1.0 : 0.8)
                 .animation(.spring(response: 0.6, dampingFraction: 0.8).delay(0.3), value: animateButtons)
-                
+                .alert(
+                    "Delete Playlist",
+                    isPresented: $showingAlert
+                ) {
+                    Button("Delete", role: .destructive, action: delete)
+                    Button("Cancel", role: .cancel) { }
+                } message: {
+                    Text("Are you sure you want to delete '\(playlist.name)'? This action cannot be undone.")
+                }
+
                 Spacer()
             }
         }
@@ -306,13 +314,11 @@ struct PlaylistDetails: View {
     }
     
     private func queueSelected() {
-        //let client = PlaylistCommand(host: self.server.host, port: self.server.port)
         let client = PlaylistCommandHandler(connectionPool: connectionPool)
         client.play(self.playlist.name)
     }
 
     private func delete() {
-        //let client = PlaylistCommand(host: self.server.host, port: self.server.port)
         let client = PlaylistCommandHandler(connectionPool: connectionPool)
         client.remove(self.playlist.name)
         self.presentationMode.wrappedValue.dismiss()
@@ -324,7 +330,6 @@ struct PlaylistDetails: View {
     
     private func deleteSong(at index: Int) {
         withAnimation(.easeInOut(duration: 0.3)) {
-            //let client = PlaylistCommand(host: self.server.host, port: self.server.port)
             let client = PlaylistCommandHandler(connectionPool: connectionPool)
             client.delete(self.playlist.name, pos: index)
             Task {
@@ -337,29 +342,12 @@ struct PlaylistDetails: View {
         guard source != destination else { return }
         
         withAnimation(.easeInOut(duration: 0.3)) {
-            //let client = PlaylistCommand(host: self.server.host, port: self.server.port)
             let client = PlaylistCommandHandler(connectionPool: connectionPool)
             client.move(self.playlist.name, pos: source, to: destination)
             Task {
                 await model.fetchPlaylist(playlistname: playlist.name)
             }
         }
-    }
-}
-
-// MARK: - Alert Extension
-extension PlaylistDetails {
-    private var deleteAlert: some View {
-        EmptyView()
-            .alert(
-                "Delete Playlist",
-                isPresented: $showingAlert
-            ) {
-                Button("Delete", role: .destructive, action: delete)
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text("Are you sure you want to delete '\(playlist.name)'? This action cannot be undone.")
-            }
     }
 }
 

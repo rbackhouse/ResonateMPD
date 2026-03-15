@@ -47,6 +47,7 @@ struct SubSearch: View {
     @Binding var showingResults: Bool
     @State var isShowingPlaylistSheet = false
     @State var selectedSongs: [Song]
+    @State private var path = NavigationPath()
 
     var body: some View {
         GeometryReader { geometry in
@@ -55,7 +56,7 @@ struct SubSearch: View {
                 headerView
                 
                 // Search content
-                NavigationStack {
+                NavigationStack(path: $path) {
                     ZStack {
                         // Background gradient
                         LinearGradient(
@@ -90,6 +91,9 @@ struct SubSearch: View {
         .sheet(isPresented: $isShowingPlaylistSheet) {
             PlaylistSheet(selectedSongs: self.$selectedSongs, server: self.server, connectionPool: self.connectionPool)
                 .presentationDragIndicator(.visible)
+        }
+        .onChange(of: server) {
+            path = NavigationPath()
         }
     }
     
@@ -223,7 +227,7 @@ struct SubSearch: View {
             if !model.albums.isEmpty {
                 Section {
                     ForEach(model.albums, id: \.id) { album in
-                        NavigationLink(destination: Songs(artist: Artist(id: UUID(), name: album.artist, tags: []), album: album, server: server, connectionPool: connectionPool)) {
+                        NavigationLink(destination: Songs(artist: Artist(id: UUID(), name: album.artist, tags: [], albumCount: 0), album: album, server: server, connectionPool: connectionPool)) {
                             AlbumCell(album)
                                 .padding(.vertical, 4)
                         }
@@ -375,7 +379,7 @@ class SearchModel: ObservableObject, SearchListener {
                 if !artistCheck.contains(song.artist) {
                     artistCheck.append(song.artist)
                     if song.artist.lowercased().contains(termlower) {
-                        let artist = Artist(id: UUID(), name: song.artist, tags: [])
+                        let artist = Artist(id: UUID(), name: song.artist, tags: [], albumCount: 0)
                         artists.append(artist)
                     }
                 }

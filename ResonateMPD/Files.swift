@@ -104,6 +104,7 @@ struct FilesView: View {
     @State private var isSearchFocused: Bool = false
     @State var isShowingPlaylistSheet = false
     @State var selectedSongs: [Song] = []
+    @State private var path = NavigationPath()
 
     var isSearching: Bool {
         return !searchQuery.isEmpty
@@ -120,8 +121,31 @@ struct FilesView: View {
         }
     }
 
+    private func queueAllFiles() {
+        guard !filesModel.files.isEmpty else { return }
+        
+        let client = AddSongsToQueueHandler(connectionPool: self.connectionPool)
+        let songs = filesModel.files.map { file in
+            Song(id: UUID(), title: file.title, track: 0, time: 0, duration: 0,
+                 artist: file.artist, albumArtist: "", file: file.file,
+                 b64file: file.b64file, album: file.album, qid: 0, position: 0, name: "")
+        }
+        client.addSongs(songs: songs)
+    }
+    
+    private func addAllToPlaylist() {
+        guard !filesModel.files.isEmpty else { return }
+        
+        selectedSongs = filesModel.files.map { file in
+            Song(id: UUID(), title: file.title, track: 0, time: 0, duration: 0,
+                 artist: file.artist, albumArtist: "", file: file.file,
+                 b64file: file.b64file, album: file.album, qid: 0, position: 0, name: "")
+        }
+        isShowingPlaylistSheet = true
+    }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             VStack(spacing: 0) {
                 // Search and Stats Section
                 VStack(spacing: 16) {
@@ -163,6 +187,55 @@ struct FilesView: View {
                                     .stroke(isSearchFocused ? Color.blue : Color.clear, lineWidth: 2)
                             )
                     )
+                    
+                    if !filesModel.files.isEmpty {
+                        HStack(spacing: 12) {
+                            Button(action: queueAllFiles) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "plus.circle.fill")
+                                        .font(.system(size: 16, weight: .medium))
+                                    Text("Queue All")
+                                        .font(.system(size: 15, weight: .semibold))
+                                }
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(
+                                    LinearGradient(
+                                        colors: [.blue, .blue.opacity(0.8)],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .cornerRadius(10)
+                                .shadow(color: .blue.opacity(0.3), radius: 4, x: 0, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                            
+                            Button(action: addAllToPlaylist) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "music.note.list")
+                                        .font(.system(size: 16, weight: .medium))
+                                    Text("Add to Playlist")
+                                        .font(.system(size: 15, weight: .semibold))
+                                }
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(
+                                    LinearGradient(
+                                        colors: [.purple, .purple.opacity(0.8)],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .cornerRadius(10)
+                                .shadow(color: .purple.opacity(0.3), radius: 4, x: 0, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
                     
                     // Stats
                     HStack(spacing: 20) {
@@ -249,6 +322,8 @@ struct FilesView: View {
             }
         }
         .onChange(of: server) {
+            path = NavigationPath()
+
             filesModel.setServer(server: self.server)
             filesModel.setConnectionPool(connectionPool: self.connectionPool)
             Task {
@@ -361,17 +436,29 @@ struct FileRow: View {
                 )
             
             VStack(alignment: .leading, spacing: 4) {
-                Text(file.title.isEmpty ? "Unknown Title" : file.title)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundColor(.primary)
-                    .lineLimit(1)
-                
-                Text(file.artist.isEmpty ? "Unknown Artist" : file.artist)
-                    .font(.system(size: 14))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                
-                Text(file.album.isEmpty ? "Unknown Album" : file.album)
+                if !file.title.isEmpty {
+                    Text(file.title.isEmpty ? "Unknown Title" : file.title)
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundColor(.primary)
+                        .lineLimit(1)
+                }
+                if !file.artist.isEmpty {
+                    Text(file.artist.isEmpty ? "Unknown Artist" : file.artist)
+                        .font(.system(size: 14))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+                if !file.album.isEmpty {
+                    Text(file.album.isEmpty ? "Unknown Album" : file.album)
+                        .font(.system(size: 12))
+                        .foregroundColor(.gray)
+                        .lineLimit(1)
+                }
+                let idx = file.file.lastIndex(of: "/")
+                let nextidx = file.file.index(idx!, offsetBy: 1)
+                let filename = file.file.suffix(from: nextidx)
+
+                Text(filename)
                     .font(.system(size: 12))
                     .foregroundColor(.gray)
                     .lineLimit(1)
