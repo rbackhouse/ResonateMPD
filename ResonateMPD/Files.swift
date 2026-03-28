@@ -37,7 +37,7 @@ struct Files: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            .frame(height: 100)
+            .frame(height: 75)
             
             // Header content
             HStack(alignment: .center) {
@@ -50,6 +50,7 @@ struct Files: View {
                         Text("Connected to \(server.host):\(server.port)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 
@@ -267,7 +268,7 @@ struct FilesView: View {
                         if !searchFileResults.isEmpty {
                             Section(header: SectionHeader(title: "Files", icon: "music.note")) {
                                 ForEach(searchFileResults) { file in
-                                    FileRow(file: file)
+                                    FileRow(file: file, connectionPool: connectionPool)
                                 }
                             }
                         }
@@ -288,7 +289,7 @@ struct FilesView: View {
                         if !filesModel.files.isEmpty {
                             Section(header: SectionHeader(title: "Files", icon: "music.note")) {
                                 ForEach(filesModel.files) { file in
-                                    FileRow(file: file)
+                                    FileRow(file: file, connectionPool: connectionPool)
                                         .contextMenu {
                                             contextMenuItems(for: file)
                                         }
@@ -416,7 +417,9 @@ struct SectionHeader: View {
 
 struct FileRow: View {
     let file: File
-    
+    let connectionPool: MPDConnectionPool
+    @State private var isPressed = false
+
     var body: some View {
         HStack(spacing: 12) {
             // Album artwork placeholder
@@ -476,9 +479,30 @@ struct FileRow: View {
                 )
         }
         .padding(.vertical, 8)
-        .background(Color(.systemBackground))
         .cornerRadius(12)
         .shadow(color: .black.opacity(0.05), radius: 2, x: 0, y: 1)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(isPressed ? Color.secondary.opacity(0.1) : Color.clear)
+        )
+        .scaleEffect(isPressed ? 0.98 : 1.0)
+        .animation(.easeInOut(duration: 0.1), value: isPressed)
+        .onTapGesture {
+            withAnimation(.easeInOut(duration: 0.1)) {
+                isPressed.toggle()
+            }
+            let client = AddSongsToQueueHandler(connectionPool: connectionPool)
+            let song = Song(id: UUID(), title: "", track: 0, time: 0, duration: 0, artist: "", albumArtist: "", file: file.file, b64file: file.b64file, album:"", qid: 0, position: 0, name: "")
+            client.addSongs(songs: [song])
+
+            // Reset after animation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                withAnimation(.easeInOut(duration: 0.1)) {
+                    isPressed = false
+                }
+            }
+        }
+
     }
 }
 

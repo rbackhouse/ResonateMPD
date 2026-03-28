@@ -52,7 +52,7 @@ struct Browse: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            .frame(height: 100)
+            .frame(height: 75)
             
             // Header content
             HStack(alignment: .center) {
@@ -65,6 +65,7 @@ struct Browse: View {
                         Text("Connected to \(server.host):\(server.port)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 

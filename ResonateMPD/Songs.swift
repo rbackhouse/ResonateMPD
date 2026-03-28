@@ -15,6 +15,32 @@ struct Songs: View {
     @State private var isLoading = true
     @State private var path = NavigationPath()
 
+    var albumArtWidth: CGFloat {
+        let idiom = UIDevice.current.userInterfaceIdiom
+        switch idiom {
+        case .phone:
+            if UIScreen.main.bounds.width < 380 {
+                return 100
+            } else {
+                return 150
+            }
+        case .pad:
+            return 250
+        case .unspecified:
+            return UIScreen.main.bounds.width - 150
+        case .tv:
+            return UIScreen.main.bounds.width - 150
+        case .carPlay:
+            return UIScreen.main.bounds.width - 150
+        case .mac:
+            return UIScreen.main.bounds.width - 150
+        case .vision:
+            return UIScreen.main.bounds.width - 150
+        @unknown default:
+            fatalError()
+        }
+    }
+
     let server: MPDServer
     let connectionPool: MPDConnectionPool
     let artist: Artist
@@ -51,7 +77,7 @@ struct Songs: View {
                         LazyVStack(spacing: 8) {
                             ForEach(model.songs.indices, id: \.self) { index in
                                 let song = model.songs[index]
-                                SongRowView(song: song, index: index + 1)
+                                SongRowView(song: song, index: index + 1, connectionPool: connectionPool)
                                     .onAppear {
                                         withAnimation(.easeInOut(duration: 0.3).delay(Double(index) * 0.05)) {
                                             // Trigger any appearance animations
@@ -112,7 +138,7 @@ struct Songs: View {
                 loadAlbumArt(album: album)?
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 150, height: 150)
+                    .frame(width: albumArtWidth, height: albumArtWidth)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(
                         RoundedRectangle(cornerRadius: 12)
@@ -297,6 +323,7 @@ struct Songs: View {
 struct SongRowView: View {
     let song: Song
     let index: Int
+    let connectionPool: MPDConnectionPool
     @State private var isPressed = false
     
     var body: some View {
@@ -326,7 +353,7 @@ struct SongRowView: View {
                 .font(.system(size: 16, weight: .medium))
                 .foregroundColor(.secondary)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 10)
         .padding(.vertical, 12)
         .background(
             RoundedRectangle(cornerRadius: 12)
@@ -338,7 +365,9 @@ struct SongRowView: View {
             withAnimation(.easeInOut(duration: 0.1)) {
                 isPressed.toggle()
             }
-            
+            let client = AddSongsToQueueHandler(connectionPool: connectionPool)
+            client.addSongs(songs: [song])
+
             // Reset after animation
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                 withAnimation(.easeInOut(duration: 0.1)) {

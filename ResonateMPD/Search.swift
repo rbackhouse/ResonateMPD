@@ -109,7 +109,7 @@ struct SubSearch: View {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            .frame(height: 100)
+            .frame(height: 75)
             
             // Header content
             HStack(alignment: .center) {
@@ -122,6 +122,7 @@ struct SubSearch: View {
                         Text("Connected to \(server.host):\(server.port)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 
@@ -241,11 +242,17 @@ struct SubSearch: View {
             if !model.songs.isEmpty {
                 Section {
                     ForEach(model.songs, id: \.id) { song in
-                        SongSearchCell(song)
+                        SongSearchCell(song, connectionPool: self.connectionPool)
                             .padding(.vertical, 4)
                             .contextMenu {
                                 Button {
-                                    //let client = AddSongsToQueue(host: self.server.host, port: self.server.port)
+                                    let client = AddSongsToQueueHandler(connectionPool: connectionPool)
+                                    client.addSongs(songs: [song], autoplay: true)
+                                } label: {
+                                    Label("Play Now", systemImage: "play.circle.fill")
+                                }
+
+                                Button {
                                     let client = AddSongsToQueueHandler(connectionPool: connectionPool)
                                     client.addSongs(songs: [song])
                                 } label: {
