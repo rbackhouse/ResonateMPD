@@ -130,7 +130,7 @@ struct Connections: View {
             } else {
                 LazyVStack(spacing: 8) {
                     ForEach(servers, id: \.id) { server in
-                        ServerRow(server: server) {
+                        ServerRow(server: server, discovered: title.contains("Discovered")) {
                             selectServer(server)
                         }
                     }
@@ -203,7 +203,11 @@ struct Connections: View {
 
 struct ServerRow: View {
     let server: MPDServer
+    let discovered: Bool
     let onTap: () -> Void
+    @State private var showingAlert = false
+    //@State private var testResult: String = ""
+
     @Environment(\.modelContext) var modelContext
 
     var body: some View {
@@ -232,16 +236,27 @@ struct ServerRow: View {
                             .foregroundColor(.secondary)
                 }
                 .contextMenu {
-                    Button {
-                        modelContext.delete(server)
-                    } label: {
-                        Label("Delete", systemImage: "trash")
+                    if !discovered {
+                        /*
+                        Button {
+                            let msg = testConnection()
+                            testResult = msg
+                        } label: {
+                            Label("Test Connection", systemImage: "network")
+                        }
+                        */
+                        Button {
+                            //modelContext.delete(server)
+                            showAlert()
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
                     }
                 }
                 Spacer()
                 
                 // Connection Indicator
-                Image(systemName: "chevron.right")
+                Image(systemName: discovered == true ? "chevron.right" : "ellipsis")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.secondary)
             }
@@ -255,5 +270,53 @@ struct ServerRow: View {
             )
         }
         .buttonStyle(PlainButtonStyle())
+        .alert(
+            "Delete Connection",
+            isPresented: $showingAlert
+        ) {
+            Button("Delete", role: .destructive, action: delete)
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Are you sure you want to delete '\(server.name)'?")
+        }
+
+        /*
+        .alert("Test Connection", isPresented: $showingAlert) {
+            Button("OK", role: .cancel) { }
+        } message: {
+            Text(testResult)
+        }
+        */
+    }
+    
+    private func delete() {
+        modelContext.delete(server)
+    }
+    
+    private func showAlert() {
+        showingAlert.toggle()
+    }
+
+    private func testConnection() -> String {
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let connection = MPDConnection(host: server.host, port: server.port, eventLoopGroup: group, password: server.password)
+        var msg: String = ""
+        var success = false
+        connection.connect().whenCompleteBlocking(onto: DispatchQueue.global()) { result in
+            showingAlert = true
+            switch result {
+            case .success(_):
+                success = true
+                msg = "Connection to \(server.host):\(server.port) succeeded"
+            case .failure(let error):
+                msg = "Connection to \(server.host):\(server.port) failed : \(error)"
+            }
+            
+        }
+        if success {
+            let _ = connection.disconnect()
+            print("test connection disconnected")
+        }
+        return msg
     }
 }

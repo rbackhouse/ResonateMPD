@@ -95,6 +95,7 @@ class PoolListener: MPDListener {
 class MPDConnection {
     var host: String = ""
     var port: Int = 6600
+    var password: String?
     var channel: Channel!
     var eventLoopGroup: EventLoopGroup
     var listener: PoolListener
@@ -102,7 +103,7 @@ class MPDConnection {
     var lastUsedAt: Date
     var isHealthy: Bool
 
-    init(host: String, port: Int, eventLoopGroup: EventLoopGroup) {
+    init(host: String, port: Int, eventLoopGroup: EventLoopGroup, password: String?) {
         self.host = host
         self.port = port
         self.createdAt = Date()
@@ -110,6 +111,7 @@ class MPDConnection {
         self.isHealthy = true
         self.listener = PoolListener()
         self.eventLoopGroup = eventLoopGroup
+        self.password = password
     }
     
     func connect() -> EventLoopFuture<Channel>  {
@@ -327,6 +329,8 @@ final class MPDConnectionPool {
     
     /// Starts the connection pool and creates minimum connections
     func start() -> EventLoopFuture<Void> {
+        print("start")
+
         let promises = (0..<config.minConnections).map { _ in
             createConnection()
         }
@@ -339,6 +343,7 @@ final class MPDConnectionPool {
                 self.availableConnections.append(contentsOf: connections)
             }
             self.startHealthCheck()
+            self.loginToConnections()
         }
         
         return allConnected.map { _ in () }
@@ -361,7 +366,7 @@ final class MPDConnectionPool {
             let totalConnections = availableConnections.count + busyConnections.count + pendingCreations
             if totalConnections < config.maxConnections {
                 pendingCreations += 1
-                
+
                 return createConnection().flatMap { [weak self] pooled -> EventLoopFuture<MPDConnection> in
                     guard let self = self else {
                         return eventLoop.makeFailedFuture(ConnPoolError.poolShutdown)
@@ -369,7 +374,13 @@ final class MPDConnectionPool {
                     
                     return self.lock.withLock { () -> EventLoopFuture<MPDConnection> in
                         self.pendingCreations -= 1
-                        
+                        if pooled.password != nil {
+                            do {
+                                try pooled.writeMessage("password \(pooled.password!)\n")
+                            } catch {
+                            }
+                        }
+
                         if pooled.channel.isActive {
                             self.busyConnections.insert(ObjectIdentifier(pooled.channel))
                             pooled.lastUsedAt = Date()
@@ -519,10 +530,22 @@ final class MPDConnectionPool {
     }
     
     private func createConnection() -> EventLoopFuture<MPDConnection> {
-        let connection = MPDConnection(host: server.host, port: server.port, eventLoopGroup: self.eventLoopGroup)
-        print("createConnection")
+        let connection = MPDConnection(host: server.host, port: server.port, eventLoopGroup: self.eventLoopGroup, password: server.password)
         return connection.connect().map { c in
             connection
+        }
+    }
+    
+    private func loginToConnections() {
+        lock.withLock {
+            for (_, pooled) in availableConnections.enumerated() {
+                if pooled.password != nil {
+                    do {
+                        try pooled.writeMessage("password \(pooled.password!)\n")
+                    } catch {
+                    }
+                }
+            }
         }
     }
     

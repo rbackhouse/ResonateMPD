@@ -870,7 +870,7 @@ class StatusModel: ObservableObject, StatusListener {
     
     func onError(_ error: String) {
         Task { @MainActor in
-            ErrorModel.shared.showError(error)
+            //ErrorModel.shared.showError(error)
         }
     }
 }

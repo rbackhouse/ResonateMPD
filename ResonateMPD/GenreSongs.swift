@@ -52,7 +52,10 @@ struct GenreSongs: View {
                                         song: song,
                                         server: server,
                                         connectionPool: connectionPool,
-                                        onMenuTap: { /* Handle menu action */ },
+                                        onMenuTap: {
+                                            let client = AddSongsToQueueHandler(connectionPool: connectionPool)
+                                            client.addSongs(songs: [song])
+                                        },
                                         isShowingPlaylistSheet: $isShowingPlaylistSheet,
                                         selectedSongs: $selectedSongs
                                     )
@@ -242,7 +245,18 @@ struct GenreSongRowView: View {
         .scaleEffect(isPressed ? 0.98 : 1.0)
         .animation(.easeInOut(duration: 0.1), value: isPressed)
         .onTapGesture {
-            // Handle song tap
+            withAnimation(.easeInOut(duration: 0.1)) {
+                isPressed.toggle()
+            }
+            let client = AddSongsToQueueHandler(connectionPool: connectionPool)
+            client.addSongs(songs: [song])
+
+            // Reset after animation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                withAnimation(.easeInOut(duration: 0.1)) {
+                    isPressed = false
+                }
+            }
         }
         .onLongPressGesture(minimumDuration: 0) { 
             // Handle press state for visual feedback
