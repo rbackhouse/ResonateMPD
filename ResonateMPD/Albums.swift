@@ -175,6 +175,11 @@ struct Albums: View {
         }
         .onChange(of: server) {
             path = NavigationPath()
+            albumsModel.setServer(server: self.server)
+            albumsModel.setConnectionPool(connectionPool: self.connectionPool)
+            Task {
+                await albumsModel.fetchAlbums()
+            }
         }
     }
     

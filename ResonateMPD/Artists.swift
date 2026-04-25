@@ -67,6 +67,12 @@ struct Artists: View {
         .onChange(of: server) {
             print("Artists: Server changed")
             path = NavigationPath()
+            artistsModel.artists.removeAll()
+            artistsModel.setServer(server: self.server)
+            artistsModel.setConnectionPool(connectionPool: self.connectionPool)
+            Task {
+                await artistsModel.fetchArtists()
+            }
         }
     }
     

@@ -113,6 +113,11 @@ struct Playlists: View {
                 await playlistsModel.fetchPlaylists()
             }
         }
+        .onChange(of: server) {
+            Task {
+                await playlistsModel.fetchPlaylists()
+            }
+        }
         .overlay(
             Group {
                 if playlistsModel.isLoading {

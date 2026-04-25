@@ -55,6 +55,9 @@ struct Genres: View {
         }
         .onChange(of: server) {
             path = NavigationPath()
+            Task {
+                await genresModel.fetchAGenres()
+            }
         }
     }
     

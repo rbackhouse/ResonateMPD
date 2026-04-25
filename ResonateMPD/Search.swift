@@ -30,6 +30,10 @@ struct Search: View {
                 model.setConnectionPool(connectionPool: connectionPool)
             }
             .onChange(of: server) {
+                searchText = ""
+                model.albums.removeAll()
+                model.songs.removeAll()
+                model.artists.removeAll()
                 model.setServer(server: server)
                 model.setConnectionPool(connectionPool: connectionPool)
             }

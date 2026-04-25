@@ -324,6 +324,7 @@ struct FilesView: View {
         }
         .onChange(of: server) {
             path = NavigationPath()
+            uri = ""
 
             filesModel.setServer(server: self.server)
             filesModel.setConnectionPool(connectionPool: self.connectionPool)
