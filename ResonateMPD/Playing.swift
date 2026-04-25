@@ -29,41 +29,14 @@ struct Playing: View {
     @State private var isEditingProgress:EditingState = .idle
     @State private var isVisible = false
     @Environment(\.scenePhase) private var scenePhase
-    var albumArtWidth: CGFloat {
-        let idiom = UIDevice.current.userInterfaceIdiom
-        switch idiom {
-        case .phone:
-            if UIScreen.main.bounds.width < 380 {
-                return 180
-            } else {
-                return 250
-            }
-        case .pad:
-            return 250
-        case .unspecified:
-            return UIScreen.main.bounds.width - 150
-        case .tv:
-            return UIScreen.main.bounds.width - 150
-        case .carPlay:
-            return UIScreen.main.bounds.width - 150
-        case .mac:
-            return UIScreen.main.bounds.width - 150
-        case .vision:
-            return UIScreen.main.bounds.width - 150
-        @unknown default:
-            fatalError()
-        }
-    }
     var body: some View {
         VStack(spacing: 0) {
             headerSection
             
             if queueModel.isLoading {
                 loadingView()
-                    .frame(maxHeight: 450)
             } else {
                 contentSection
-                    .frame(maxHeight: 450)
             }
             Spacer()
             
@@ -279,9 +252,9 @@ private extension Playing {
                     id: UUID(),
                     name: statusModel.status?.currentSong.album ?? "",
                     artist: statusModel.status?.currentSong.artist ?? ""
-                ),
-                albumArtWidth: self.albumArtWidth
+                )
             )
+            .layoutPriority(1)
             
             SongInfoView(status: statusModel.status)
         }
@@ -470,7 +443,6 @@ private struct QueueRowView: View {
 
 private struct AlbumArtView: View {
     let album: Album
-    let albumArtWidth: CGFloat
     var body: some View {
         Group {
             if let albumArt = loadAlbumArt(album: album) {
@@ -482,9 +454,11 @@ private struct AlbumArtView: View {
                     .fill(Color.gray.opacity(0.3))
             }
         }
-        .frame(width: albumArtWidth, height: albumArtWidth)
+        .aspectRatio(1, contentMode: .fit)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .shadow(radius: 8)
+        .padding(.horizontal)
     }
 }
 
