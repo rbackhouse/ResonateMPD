@@ -1127,7 +1127,7 @@ class GetStatusHandler: MPDPooledClient {
                 }
             }
         }
-        print(status.currentSong)
+        //print(status.currentSong)
         self.listener?.onStatus(status)
         self.connectionPool.release(connection: self.connection!)
     }
@@ -1691,6 +1691,7 @@ class GetSongsForGenreHandler: MPDPooledClient {
 enum QueueCommand {
     case delete
     case move
+    case moveAfterCurrent
 }
 
 class QueueCommandHandler: MPDPooledClient {
@@ -1708,6 +1709,8 @@ class QueueCommandHandler: MPDPooledClient {
                 command += "swapid \(self.id) \(self.to)\n"
             case .delete:
                 command += "deleteid \(self.id)\n"
+            case .moveAfterCurrent:
+                command += "moveid \(self.id) +0\n"
             }
             print(command)
             try self.connection!.runCommand(self, cmd: command)
@@ -1719,6 +1722,12 @@ class QueueCommandHandler: MPDPooledClient {
         self.id = id
         self.to = to
         self.command = .move
+        self.initConnection()
+    }
+    
+    func moveAfterCurrent(_ id: Int) {
+        self.id = id
+        self.command = .moveAfterCurrent
         self.initConnection()
     }
     
@@ -1736,6 +1745,8 @@ class QueueCommandHandler: MPDPooledClient {
     }
     
     override func onError(err: String) {
+        print("QueueCommandHandler err \(err)")
+
         self.connectionPool.release(connection: self.connection!)
     }
 }

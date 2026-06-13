@@ -376,9 +376,9 @@ private extension Playing {
         }
         
         Button {
-            if self.queueModel.current != nil {
+            if self.queueModel.current != nil {                
                 let client = QueueCommandHandler(connectionPool: connectionPool)
-                client.move(song.qid, to: self.queueModel.current!.qid)
+                client.moveAfterCurrent(song.qid)
                 Task {
                     await queueModel.fetchQueue(playlistname: nil)
                 }
@@ -469,6 +469,7 @@ private struct AlbumArtView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .shadow(radius: 8)
         .padding(.horizontal)
+        .padding(.vertical)
     }
 }
 
