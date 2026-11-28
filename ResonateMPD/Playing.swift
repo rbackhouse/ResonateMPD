@@ -17,6 +17,7 @@
 
 import SwiftUI
 import UIKit
+import CryptoKit
 
 enum EditingState {
     case idle
@@ -34,7 +35,6 @@ struct Playing: View {
     @State private var sliderValue: Float = 0.0
     @State private var volumeValue: Float = 0.0
     @State private var isShowingQueue = false
-    @State private var timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     @State private var isEditingVolume: EditingState = .idle
     @State private var isEditingProgress:EditingState = .idle
     @State private var isVisible = false
@@ -60,45 +60,54 @@ struct Playing: View {
             Spacer()
         }
         .onAppear {
-            self.isVisible.toggle()
-            self.startTimer()
+            self.isVisible = true
+            // On launch with a saved server, onChange(of: server) never fires, so the models
+            // would otherwise never get their connection pool.
+            if queueModel.connectionPool == nil || statusModel.connectionPool == nil {
+                configureModels()
+            }
             loadInitialData()
         }
         .onDisappear {
-            self.stopTimer()
-            self.isVisible.toggle()
+            self.isVisible = false
         }
         .onChange(of: server) {
-            queueModel.setServer(server: server)
-            queueModel.setConnectionPool(connectionPool: connectionPool)
-            statusModel.setServer(server: server)
-            statusModel.setConnectionPool(connectionPool: connectionPool)
+            configureModels()
             if self.isVisible {
                 Task {
-                    //await statusModel.getStatus()
                     await queueModel.fetchQueue(playlistname: nil)
                 }
             }
         }
-        .onReceive(timer) {
-            _ in updateStatus()
-        }
-        .onChange(of: scenePhase) { oldPhase, newPhase in
-            if newPhase == .background {
-                self.stopTimer()
-            } else if newPhase == .active {
-                self.startTimer()
+        // One request at a time, tied to the view's lifetime: it is cancelled automatically when the view
+        // goes away, and restarts when the scene phase or visibility changes.
+        .task(id: PollKey(phase: scenePhase, visible: isVisible)) {
+            guard scenePhase == .active && isVisible else { return }
+            while !Task.isCancelled {
+                await updateStatus()
+                try? await Task.sleep(for: .seconds(1))
             }
         }
     }
-    
-    func stopTimer() {
-        self.timer.upstream.connect().cancel()
+
+    private func configureModels() {
+        queueModel.setServer(server: server)
+        queueModel.setConnectionPool(connectionPool: connectionPool)
+        statusModel.setServer(server: server)
+        statusModel.setConnectionPool(connectionPool: connectionPool)
     }
-    
-    func startTimer() {
-        self.timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    }
+}
+
+private struct PollKey: Equatable {
+    let phase: ScenePhase
+    let visible: Bool
+}
+
+/// Deterministic UUID derived from a string (first 16 bytes of its SHA-256).
+private func stableUUID(_ string: String) -> UUID {
+    let bytes = Array(SHA256.hash(data: Data(string.utf8)).prefix(16))
+    return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                       bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
 }
 
 @ViewBuilder
@@ -137,10 +146,17 @@ private extension Playing {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
+
+                    if statusModel.connectionLost {
+                        Label("Connection lost, retrying…", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                            .lineLimit(1)
+                    }
                 }
-                
+
                 Spacer()
-                
+
                 HStack(spacing: 12) {
                     flipButton
                     connectionButton
@@ -211,7 +227,7 @@ private extension Playing {
         ScrollViewReader { proxy in
             List {
                 Section(header: Text("History")) {
-                    ForEach(queueModel.history, id: \.id) { song in
+                    ForEach(queueModel.history, id: \.qid) { song in
                         QueueRowView(song: song)
                             .contextMenu {
                                 contextMenuItems(for: song)
@@ -231,7 +247,7 @@ private extension Playing {
                 }
                 .id("nowplaying")
                 Section(header: Text("Up Next")) {
-                    ForEach(queueModel.upNext, id: \.id) { song in
+                    ForEach(queueModel.upNext, id: \.qid) { song in
                         QueueRowView(song: song)
                             .contextMenu {
                                 contextMenuItems(for: song)
@@ -242,7 +258,8 @@ private extension Playing {
                 .id("upnext")
             }
             .listStyle(.plain)
-            .onChange(of: queueModel.upNext) {
+            // Only jump back to "Now Playing" when the playing song changes, not on every queue refresh.
+            .onChange(of: queueModel.current?.qid) {
                 withAnimation {
                     proxy.scrollTo("nowplaying", anchor: .top)
                 }
@@ -259,7 +276,8 @@ private extension Playing {
         VStack(spacing: 16) {
             AlbumArtView(
                 album: Album(
-                    id: UUID(),
+                    // Same album and artist => same id, so the art isn't treated as new every poll.
+                    id: stableUUID("\(statusModel.status?.currentSong.album ?? "")\u{1F}\(statusModel.status?.currentSong.artist ?? "")"),
                     name: statusModel.status?.currentSong.album ?? "",
                     artist: statusModel.status?.currentSong.artist ?? ""
                 )
@@ -341,9 +359,9 @@ private extension Playing {
     private func contextMenuItems(for song: Song) -> some View {
         Button {
             let client = QueueCommandHandler(connectionPool: connectionPool)
-            client.delete(song.qid)
-            Task {
-                await queueModel.fetchQueue(playlistname: nil)
+            // Refetch only once MPD has answered; a refetch on another connection can overtake the command.
+            client.delete(song.qid) { error in
+                refreshQueue(afterCommandError: error)
             }
         } label: {
             Label("Delete", systemImage: "trash")
@@ -353,9 +371,8 @@ private extension Playing {
             let prev = self.queueModel.getPrevious(song: song)
             if prev != nil {
                 let client = QueueCommandHandler(connectionPool: connectionPool)
-                client.move(song.qid, to: prev!.qid)
-                Task {
-                    await queueModel.fetchQueue(playlistname: nil)
+                client.move(song.qid, to: prev!.qid) { error in
+                    refreshQueue(afterCommandError: error)
                 }
             }
         } label: {
@@ -366,25 +383,35 @@ private extension Playing {
             let next = self.queueModel.getNext(song: song)
             if next != nil {
                 let client = QueueCommandHandler(connectionPool: connectionPool)
-                client.move(song.qid, to: next!.qid)
-                Task {
-                    await queueModel.fetchQueue(playlistname: nil)
+                client.move(song.qid, to: next!.qid) { error in
+                    refreshQueue(afterCommandError: error)
                 }
             }
         } label: {
             Label("Move Down", systemImage: "arrow.down")
         }
         
-        Button {
-            if self.queueModel.current != nil {                
-                let client = QueueCommandHandler(connectionPool: connectionPool)
-                client.moveAfterCurrent(song.qid)
-                Task {
-                    await queueModel.fetchQueue(playlistname: nil)
+        // MPD rejects moving the playing song relative to itself.
+        if song.qid != queueModel.current?.qid {
+            Button {
+                if self.queueModel.current != nil {
+                    let client = QueueCommandHandler(connectionPool: connectionPool)
+                    client.moveAfterCurrent(song.qid) { error in
+                        refreshQueue(afterCommandError: error)
+                    }
                 }
+            } label: {
+                Label("Move After Current", systemImage: "arrow.down.to.line")
             }
-        } label: {
-            Label("Move After Current", systemImage: "arrow.down.to.line")
+        }
+    }
+
+    func refreshQueue(afterCommandError error: String?) {
+        Task { @MainActor in
+            if let error {
+                ErrorModel.shared.showError(error)
+            }
+            await queueModel.fetchQueue(playlistname: nil)
         }
     }
 
@@ -601,11 +628,10 @@ private struct MoreMenu: View {
     
     private func clearQueue() {
         let client = RunCommandHandler(connectionPool: connectionPool)
-        client.clear(listener: RunCommandError())
+        // QueueModel.onComplete() refetches the queue once MPD has acknowledged the clear; fetching
+        // immediately could return the old queue.
+        client.clear(listener: RunCommandError(), cmdlistener: queueModel)
         queueModel.setCurrent(currentPosition: -1, currentId: -1)
-        Task {
-            await queueModel.fetchQueue(playlistname: nil)
-        }
     }
     
     private func randomQueue() {
@@ -624,24 +650,27 @@ private extension Playing {
         }
     }
     
-    func updateStatus() {
+    func updateStatus() async {
         if server.host.isEmpty { return }
-        Task {
-            await statusModel.getStatus()
-            queueModel.setCurrent(currentPosition: statusModel.status?.currentSong.position ?? -1, currentId: statusModel.status?.currentSong.qid ?? -1)
-            if isEditingVolume == .idle {
-                volumeValue = Float(statusModel.status?.volume ?? 0)
-                //print("volumeValue: \(volumeValue)")
-            } else if isEditingVolume == .stopped {
-                isEditingVolume = .idle
-            }
-            
-            if isEditingProgress == .idle {
-                sliderValue = statusModel.status?.elapsed ?? 0
-                //print("sliderValue: \(sliderValue)")
-            } else if isEditingProgress == .stopped {
-                isEditingProgress = .idle
-            }
+        // Returns once the reply (or an error/timeout) has arrived, so the values below are fresh.
+        await statusModel.getStatus()
+        if Task.isCancelled { return }
+        queueModel.setCurrent(currentPosition: statusModel.status?.currentSong.position ?? -1, currentId: statusModel.status?.currentSong.qid ?? -1)
+        if let version = statusModel.status?.playlistVersion, version >= 0, queueModel.needsRefresh(for: version) {
+            await queueModel.fetchQueue(playlistname: nil, version: version)
+        }
+        if isEditingVolume == .idle {
+            volumeValue = Float(statusModel.status?.volume ?? 0)
+            //print("volumeValue: \(volumeValue)")
+        } else if isEditingVolume == .stopped {
+            isEditingVolume = .idle
+        }
+
+        if isEditingProgress == .idle {
+            sliderValue = statusModel.status?.elapsed ?? 0
+            //print("sliderValue: \(sliderValue)")
+        } else if isEditingProgress == .stopped {
+            isEditingProgress = .idle
         }
     }
     
@@ -686,6 +715,7 @@ private extension Playing {
 }
 
 // MARK: - Models
+@MainActor
 class QueueModel: ObservableObject, QueueListener, CommandListener {
     @Published var history: ArraySlice<Song> = []
     @Published var current: Song?
@@ -696,29 +726,51 @@ class QueueModel: ObservableObject, QueueListener, CommandListener {
     private var server: MPDServer?
     private var currentPosition: Int = -1
     private var currentId: Int = -1
-    
+    // Bumped for every fetch; a reply from an older fetch is ignored so it can't overwrite newer data.
+    private var fetchGeneration = 0
+    private var isFetching = false
+    // MPD's queue version ("playlist:" in status) that `songs` was requested at. -1 = unknown.
+    private var loadedVersion = -1
+    private var retryNotBefore = Date.distantPast
+
     func setServer(server: MPDServer) {
         self.currentPosition = -1
         self.currentId = -1
+        self.loadedVersion = -1
         self.server = server
+        // Don't keep showing the previous server's queue while the new one loads.
+        self.songs = []
+        rebuild()
     }
     
     func setCurrent(currentPosition: Int, currentId: Int) {
+        // Status is polled every second; don't republish identical slices.
+        guard currentPosition != self.currentPosition || currentId != self.currentId else { return }
         self.currentPosition = currentPosition
         self.currentId = currentId
-        //print("setCurrent: \(currentPosition), \(currentId) - \(songs.count)")
-        if songs.isEmpty { return }
-        history = []
-        upNext = songs[0...]
-        if currentPosition != -1 {
-            current = songs[currentPosition]
-            upNext = songs[(currentPosition + 1)...]
-            if currentPosition > 0 {
-                history = songs[0..<currentPosition]
-            }
-        } else {
+        rebuild()
+    }
+    
+    /// Derives history / current / upNext from `songs` and the playing song. Resolves by queue id first
+    /// (stable across moves and deletes), then falls back to the position, and never indexes out of range.
+    private func rebuild() {
+        guard !songs.isEmpty else {
+            history = []
             current = nil
+            upNext = []
+            return
         }
+        let idx = songs.firstIndex { $0.qid == currentId }
+            ?? (songs.indices.contains(currentPosition) ? currentPosition : nil)
+        guard let idx else {
+            history = []
+            current = nil
+            upNext = songs[...]
+            return
+        }
+        history = songs[..<idx]
+        current = songs[idx]
+        upNext = songs[(idx + 1)...]
     }
     
     func getPrevious(song: Song) -> Song? {
@@ -745,80 +797,127 @@ class QueueModel: ObservableObject, QueueListener, CommandListener {
         self.connectionPool = connectionPool
     }
     
-    func fetchQueue(playlistname: String?) async {
-        /*
-        guard let server = server else {
-            await ErrorModel.shared.showError("MPD Server not set")
-            return
-        }
-         */
-        Task { @MainActor in
-            isLoading = true
-        }
-
-        guard let connectionPool = connectionPool else {
-            await ErrorModel.shared.showError("MPD Connection Pool not set")
-            return
-        }
-        //let client = GetQueue(host: server.host, port: server.port)
-        let client = GetQueueHandler(connectionPool: connectionPool)
-        client.getQueue(listener: self, playlistname: playlistname)
+    /// True when the server's queue version differs from the one we last requested, e.g. another client
+    /// changed the queue, `consume` removed a song, or a random queue was generated.
+    func needsRefresh(for version: Int) -> Bool {
+        !isFetching && version != loadedVersion && Date() >= retryNotBefore
     }
 
-    func onQueueReceived(_ songs: [Song]) {
-        if current != nil {
-            print("current \(current!.title) :  \(current!.qid)")
+    func fetchQueue(playlistname: String?, version: Int? = nil) async {
+        guard let pool = connectionPool else {
+            ErrorModel.shared.showError("MPD Connection Pool not set")
+            isLoading = false
+            return
         }
-        for s in songs {
-            print("\(s.title) :  \(s.qid)")
+        fetchGeneration += 1
+        let generation = fetchGeneration
+        isFetching = true
+        // Recorded at request time: if the queue changes mid-fetch, the next poll sees a newer version
+        // and fetches again.
+        if let version {
+            loadedVersion = version
         }
-        Task { @MainActor in
-            self.songs = songs
-            history = []
-            upNext = songs[0...]
+        // Full-screen spinner only for the first load; refetches after a command shouldn't blank the list.
+        if songs.isEmpty {
+            isLoading = true
+        }
+        let listener = GenerationListener(generation: generation, model: self)
+        // getConnection() can block while the pool is busy, so keep it off the main thread.
+        await Task.detached {
+            GetQueueHandler(connectionPool: pool).getQueue(listener: listener, playlistname: playlistname)
+        }.value
+    }
 
-            if currentPosition != -1 {
-                current = songs[currentPosition]
-                upNext = songs[(currentPosition + 1)...]
-                if currentPosition > 0 {
-                    history = songs[0..<currentPosition]
-                }
-            }
-            self.isLoading = false
+    private func apply(_ songs: [Song], generation: Int?) {
+        if let generation, generation != fetchGeneration { return }
+        self.songs = songs
+        rebuild()
+        self.isLoading = false
+        self.isFetching = false
+    }
+
+    private func fail(_ error: String, generation: Int?) {
+        if let generation, generation != fetchGeneration { return }
+        self.isLoading = false
+        self.isFetching = false
+        // Forget the version so the poll retries, but not every second.
+        self.loadedVersion = -1
+        self.retryNotBefore = Date().addingTimeInterval(5)
+        ErrorModel.shared.showError(error)
+    }
+
+    // QueueListener / CommandListener callbacks arrive on a network thread.
+    nonisolated func onQueueReceived(_ songs: [Song]) {
+        Task { @MainActor in
+            self.apply(songs, generation: nil)
         }
     }
     
-    func onError(_ error: String) {
+    nonisolated func onError(_ error: String) {
         Task { @MainActor in
-            self.isLoading = false
-            ErrorModel.shared.showError(error)
+            self.fail(error, generation: nil)
+        }
+    }
+
+    fileprivate nonisolated func receive(_ songs: [Song], generation: Int) {
+        Task { @MainActor in
+            self.apply(songs, generation: generation)
+        }
+    }
+
+    fileprivate nonisolated func receiveError(_ error: String, generation: Int) {
+        Task { @MainActor in
+            self.fail(error, generation: generation)
         }
     }
     
     func randomQueue(songCount: Int) async {
-        guard let connectionPool = connectionPool else {
-            await ErrorModel.shared.showError("MPD Connection Pool not set")
+        guard let pool = connectionPool else {
+            ErrorModel.shared.showError("MPD Connection Pool not set")
             return
         }
 
-        let client = RandomQueueHandler(connectionPool: connectionPool)
         print("Generating random queue...")
-
-        client.generate(size: 50, songCount: songCount, listener: self)
+        let listener: CommandListener = self
+        await Task.detached {
+            RandomQueueHandler(connectionPool: pool).generate(size: 50, songCount: songCount, listener: listener)
+        }.value
     }
     
-    func onComplete() {
+    nonisolated func onComplete() {
         print("Random queue generated")
-        Task {
-            print("Fettching queue")
-            await fetchQueue(playlistname: nil)
+        Task { @MainActor in
+            await self.fetchQueue(playlistname: nil)
         }
     }
 }
 
+/// Tags a queue reply with the generation of the fetch that asked for it.
+private final class GenerationListener: QueueListener {
+    let generation: Int
+    weak var model: QueueModel?
+
+    init(generation: Int, model: QueueModel) {
+        self.generation = generation
+        self.model = model
+    }
+
+    func onQueueReceived(_ songs: [Song]) {
+        model?.receive(songs, generation: generation)
+    }
+
+    func onError(_ error: String) {
+        model?.receiveError(error, generation: generation)
+    }
+}
+
+@MainActor
 class StatusModel: ObservableObject, StatusListener {
     @Published var status: Status?
+    @Published var connectionLost = false
     private var server: MPDServer?
+    // Resumed when the reply to the request in flight arrives (or fails), so getStatus() really waits.
+    private var waiter: CheckedContinuation<Void, Never>?
     
     func setServer(server: MPDServer) {
         self.server = server
@@ -831,31 +930,40 @@ class StatusModel: ObservableObject, StatusListener {
     }
     
     func getStatus() async {
-        /*
-        guard let server = server else {
-            //await ErrorModel.shared.showError("MPD Server not set")
+        guard let pool = connectionPool else {
             return
         }
-         */
-        guard let connectionPool = connectionPool else {
-            //await ErrorModel.shared.showError("MPD Connection Pool not set")
-            return
+        // Never leave an earlier waiter hanging.
+        resumeWaiter()
+        let listener: StatusListener = self
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            self.waiter = continuation
+            // getConnection() can block while the pool is busy, so keep it off the main thread.
+            Task.detached {
+                GetStatusHandler(connectionPool: pool).getStatus(listener: listener)
+            }
         }
-
-        //let client = GetStatus(host: server.host, port: server.port)
-        let client = GetStatusHandler(connectionPool: connectionPool)
-        client.getStatus(listener: self)
     }
 
-    func onStatus(_ status: Status) {
+    private func resumeWaiter() {
+        let w = waiter
+        waiter = nil
+        w?.resume()
+    }
+
+    nonisolated func onStatus(_ status: Status) {
         Task { @MainActor in
             self.status = status
+            self.connectionLost = false
+            self.resumeWaiter()
         }
     }
     
-    func onError(_ error: String) {
+    nonisolated func onError(_ error: String) {
         Task { @MainActor in
-            //ErrorModel.shared.showError(error)
+            // Not a modal alert: this fires every second while the server is unreachable.
+            self.connectionLost = true
+            self.resumeWaiter()
         }
     }
 }

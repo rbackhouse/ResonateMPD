@@ -91,6 +91,22 @@ struct Song : Identifiable, Equatable {
     var name: String
 }
 
+extension Song {
+    static func == (lhs: Song, rhs: Song) -> Bool {
+        lhs.qid == rhs.qid
+            && lhs.title == rhs.title
+            && lhs.track == rhs.track
+            && lhs.time == rhs.time
+            && lhs.duration == rhs.duration
+            && lhs.artist == rhs.artist
+            && lhs.albumArtist == rhs.albumArtist
+            && lhs.file == rhs.file
+            && lhs.album == rhs.album
+            && lhs.position == rhs.position
+            && lhs.name == rhs.name
+    }
+}
+
 struct CurrentSong {
     var qid: Int
     var position: Int
@@ -114,6 +130,7 @@ struct Status {
     var elapsed: Float
     var volume: Int
     var songCount: Int
+    var playlistVersion: Int = -1
 }
 
 struct Playlist : Identifiable {

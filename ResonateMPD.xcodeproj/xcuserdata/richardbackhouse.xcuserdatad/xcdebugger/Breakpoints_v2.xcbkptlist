@@ -30,9 +30,9 @@
             filePath = "ResonateMPD/MPDConnectionPool.swift"
             startingColumnNumber = "9223372036854775807"
             endingColumnNumber = "9223372036854775807"
-            startingLineNumber = "905"
-            endingLineNumber = "905"
-            landmarkName = "getSongsForAlbum(artist:album:listener:)"
+            startingLineNumber = "896"
+            endingLineNumber = "896"
+            landmarkName = "onResponse(data:)"
             landmarkType = "7">
          </BreakpointContent>
       </BreakpointProxy>
@@ -46,8 +46,8 @@
             filePath = "ResonateMPD/MPDConnectionPool.swift"
             startingColumnNumber = "9223372036854775807"
             endingColumnNumber = "9223372036854775807"
-            startingLineNumber = "1083"
-            endingLineNumber = "1083"
+            startingLineNumber = "1074"
+            endingLineNumber = "1074"
             landmarkName = "onResponse(data:)"
             landmarkType = "7">
          </BreakpointContent>
@@ -62,8 +62,8 @@
             filePath = "ResonateMPD/MPDConnectionPool.swift"
             startingColumnNumber = "9223372036854775807"
             endingColumnNumber = "9223372036854775807"
-            startingLineNumber = "1088"
-            endingLineNumber = "1088"
+            startingLineNumber = "1079"
+            endingLineNumber = "1079"
             landmarkName = "onResponse(data:)"
             landmarkType = "7">
          </BreakpointContent>
@@ -78,9 +78,9 @@
             filePath = "ResonateMPD/MPDConnectionPool.swift"
             startingColumnNumber = "9223372036854775807"
             endingColumnNumber = "9223372036854775807"
-            startingLineNumber = "1773"
-            endingLineNumber = "1773"
-            landmarkName = "generate(size:songCount:listener:)"
+            startingLineNumber = "1765"
+            endingLineNumber = "1765"
+            landmarkName = "getSongsForGenre(genre:listener:)"
             landmarkType = "7">
          </BreakpointContent>
       </BreakpointProxy>
@@ -94,26 +94,10 @@
             filePath = "ResonateMPD/Playing.swift"
             startingColumnNumber = "9223372036854775807"
             endingColumnNumber = "9223372036854775807"
-            startingLineNumber = "795"
-            endingLineNumber = "795"
-            landmarkName = "onError(_:)"
+            startingLineNumber = "785"
+            endingLineNumber = "785"
+            landmarkName = "getNext(song:)"
             landmarkType = "7">
-         </BreakpointContent>
-      </BreakpointProxy>
-      <BreakpointProxy
-         BreakpointExtensionID = "Xcode.Breakpoint.FileBreakpoint">
-         <BreakpointContent
-            uuid = "532C1DEA-36E4-4789-9760-EB9B184E6FD2"
-            shouldBeEnabled = "No"
-            ignoreCount = "0"
-            continueAfterRunningActions = "No"
-            filePath = "ResonateMPD/Playing.swift"
-            startingColumnNumber = "9223372036854775807"
-            endingColumnNumber = "9223372036854775807"
-            startingLineNumber = "790"
-            endingLineNumber = "790"
-            landmarkName = "QueueModel"
-            landmarkType = "3">
          </BreakpointContent>
       </BreakpointProxy>
       <BreakpointProxy
@@ -128,8 +112,8 @@
             endingColumnNumber = "9223372036854775807"
             startingLineNumber = "266"
             endingLineNumber = "266"
-            landmarkName = "loadForAlbums(albums:)"
-            landmarkType = "7">
+            landmarkName = "AlbumArtModel"
+            landmarkType = "3">
          </BreakpointContent>
       </BreakpointProxy>
       <BreakpointProxy

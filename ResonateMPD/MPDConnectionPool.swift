@@ -49,6 +49,16 @@ protocol MPDListener {
     func onStateChange(msg: String)
     func nnPauseResume()
     func onTimeout()
+    /// The transport failed (socket closed, write failed, request timed out).
+    /// Unlike `onError`, this is never an MPD reply, so it must not be matched against pending auth replies.
+    func onConnectionLost(err: String)
+}
+
+extension MPDListener {
+    // Default so any other conformers keep compiling.
+    func onConnectionLost(err: String) {
+        onError(err: err)
+    }
 }
 
 protocol MPDProxy {
@@ -69,27 +79,81 @@ class MPDPooledClient: MPDProxy {
 }
 
 class PoolListener: MPDListener {
-    var proxy: MPDProxy!
+    // Guards proxy/seq/authRepliesToSkip: runCommand arms from the caller's thread,
+    // replies arrive on the event loop.
+    private let lock = NSLock()
+    private(set) var proxy: MPDProxy?
+    private var seq = 0
+    private var authRepliesToSkip = 0
     var majorVersion: Int = 0
     var minorVersion: Int = 0
 
-    func setProxy(_ proxy: MPDProxy) {
+    /// Registers the handler that should receive the next reply. Returns a token for `isWaiting`.
+    @discardableResult
+    func arm(_ proxy: MPDProxy) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        seq += 1
         self.proxy = proxy
+        return seq
     }
-    
+
+    func setProxy(_ proxy: MPDProxy) {
+        arm(proxy)
+    }
+
+    /// True while the request identified by `token` is still waiting for its reply.
+    func isWaiting(_ token: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return proxy != nil && seq == token
+    }
+
+    /// Call whenever a `password` command is written: its reply must not reach the next handler.
+    func noteAuthSent() {
+        lock.lock(); defer { lock.unlock() }
+        authRepliesToSkip += 1
+    }
+
+    /// Hands out the waiting proxy exactly once, so a late or unsolicited reply is dropped.
+    private func takeProxy() -> MPDProxy? {
+        lock.lock(); defer { lock.unlock() }
+        let p = proxy
+        proxy = nil
+        return p
+    }
+
+    private func consumeAuthReply() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if authRepliesToSkip > 0 {
+            authRepliesToSkip -= 1
+            return true
+        }
+        return false
+    }
+
     func onResponse(data: String) {
-        proxy.onResponse(data: data)
+        if consumeAuthReply() { return }
+        takeProxy()?.onResponse(data: data)
     }
-    
+
     func onResponseError() {}
-    
+
     func onError(err: String) {
-        proxy.onError(err: err)
+        if consumeAuthReply() {
+            print("MPD password rejected: \(err)")
+            return
+        }
+        takeProxy()?.onError(err: err)
     }
-    
+
+    func onConnectionLost(err: String) {
+        takeProxy()?.onError(err: err)
+    }
+
     func onInit(version: String) {
         let vsplit = version.split(separator: " ")
+        guard vsplit.count > 2 else { return }
         let split = vsplit[2].split(separator: ".")
+        guard split.count > 2 else { return }
         majorVersion = Int(split[1]) ?? 0
         minorVersion = Int(split[2]) ?? 0
         //print("Connected to MPD \(majorVersion).\(minorVersion)")
@@ -142,22 +206,48 @@ class MPDConnection {
         return f
     }
     
-    func runCommand(_ proxy: MPDProxy, cmd: String) throws {
-        self.listener.setProxy(proxy)
+    static let defaultCommandTimeout: TimeAmount = .seconds(15)
+
+    /// Sends `password` (if one is configured). The reply is swallowed by the listener.
+    func login() {
+        guard let password = self.password else { return }
+        listener.noteAuthSent()
+        do {
+            try writeMessage("password \(password)\n")
+        } catch {
+            print(error)
+        }
+    }
+
+    func runCommand(_ proxy: MPDProxy, cmd: String, timeout: TimeAmount = MPDConnection.defaultCommandTimeout) throws {
+        let token = self.listener.arm(proxy)
+        let label = String(cmd.prefix(32))
+        // If no reply arrives in time, close the socket (so the pool discards it) and fail the handler,
+        // otherwise it would wait forever and keep its pooled connection busy.
+        self.channel.eventLoop.scheduleTask(in: timeout) { [weak self] in
+            guard let self = self, self.listener.isWaiting(token) else { return }
+            print("MPD request timed out: \(label.trimmingCharacters(in: .whitespacesAndNewlines))")
+            self.channel.close(promise: nil)
+            self.listener.onConnectionLost(err: "MPD request timed out")
+        }
         do {
             try self.writeMessage(cmd)
         } catch {
             print(error)
         }
     }
-    
+
     func writeMessage(_ message: String) throws {
         if message.last != "\n" {
             print("missing newline in Message: \(message)")
         }
         var buffer = self.channel.allocator.buffer(capacity: message.utf8.count)
         buffer.writeString(message)
-        let _ = self.channel.writeAndFlush(buffer)
+        self.channel.writeAndFlush(buffer).whenFailure { [weak self] error in
+            // A failed write would otherwise leave the waiting handler hanging.
+            self?.channel.close(promise: nil)
+            self?.listener.onConnectionLost(err: error.localizedDescription)
+        }
     }
     
     func disconnect() -> EventLoopFuture<Void> {
@@ -180,97 +270,89 @@ final class MPDMsgHandler: ChannelInboundHandler {
     var delegate: MPDListener?
     var buffer = [UInt8]()
     var binaryFound = false
-    
-    func findInit() -> Bool {
-        let data = String(bytes: self.buffer, encoding: String.Encoding.utf8)
-        let response = data ?? ""
-        return response.hasPrefix("OK MPD")
-    }
-    
+    private var greetingHandled = false
+    private static let ackPrefix: [UInt8] = Array("ACK [".utf8)
+    private static let greetingPrefix = "OK MPD"
+
     func findBinary() {
         //let length = self.buffer.count
     }
-    
+
+    /// True when the last complete line of the buffer is an `ACK [...]` error. That covers an error as the
+    /// whole reply and an error part-way through a command list (output followed by an ACK).
     func findError() -> Bool {
-        let data = String(bytes: self.buffer, encoding: String.Encoding.utf8)
-        let response = data ?? ""
-        let err = response.hasPrefix("ACK [")
-        return err
-    }
-    
-    func findBufferEnd() -> Bool {
-        let length = self.buffer.count
-        let b1 = self.buffer[length-1];
-        let b2 = self.buffer[length-2];
-        let b3 = self.buffer[length-3];
-        //print(String(format: "Last 3: %02hhx %02hhx %02hhx", b1, b2, b3))
-        if (b1 == 0x0a && b2 == 0x4b && b3 == 0x4f) {
-            if (length > 3) {
-                let b4 = self.buffer[length-4];
-                //print(String(format: "Last 4: %02hhx %02hhx %02hhx %02hhx", b1, b2, b3, b4))
-                if (b4 == 0x0a) {
-                    return true;
-                } else {
-                    return false;
-                }
-            } else {
-                return true;
-            }
-        } else {
-            return false;
+        guard self.buffer.last == 0x0a else { return false }
+        var start = self.buffer.count - 1
+        while start > 0 && self.buffer[start - 1] != 0x0a {
+            start -= 1
         }
+        return self.buffer[start...].starts(with: MPDMsgHandler.ackPrefix)
     }
-    
+
+    /// True when the buffer ends with a line that is exactly "OK".
+    func findBufferEnd() -> Bool {
+        let n = self.buffer.count
+        guard n >= 3,
+              self.buffer[n - 1] == 0x0a,
+              self.buffer[n - 2] == 0x4b,
+              self.buffer[n - 3] == 0x4f else { return false }
+        return n == 3 || self.buffer[n - 4] == 0x0a
+    }
+
     func channelRead(
         context: ChannelHandlerContext,
         data: NIOAny
     ) {
         let input = self.unwrapInboundIn(data)
-        let bytes = input.getBytes(at: 0, length: input.readableBytes)
-        //let d = String(bytes: bytes ?? [], encoding: String.Encoding.utf8)
-        //print("["+(d ?? "none")+"]")
+        if let bytes = input.getBytes(at: 0, length: input.readableBytes) {
+            self.buffer.append(contentsOf: bytes)
+        }
 
-        self.buffer.append(contentsOf: bytes ?? [])
-        
+        // The server greeting ("OK MPD x.y.z") is consumed once, so it never ends up in the first reply.
+        if !self.greetingHandled {
+            guard let nl = self.buffer.firstIndex(of: 0x0a) else { return }
+            self.greetingHandled = true
+            let line = String(decoding: self.buffer[..<nl], as: UTF8.self)
+            if line.hasPrefix(MPDMsgHandler.greetingPrefix) {
+                self.buffer.removeSubrange(0...nl)
+                self.delegate?.onInit(version: line)
+            }
+        }
+        if self.buffer.isEmpty { return }
+
         findBinary()
 
-        if findBufferEnd() {
-            //print("[End]")
-            let data = String(bytes: buffer, encoding: String.Encoding.utf8)
-            self.buffer.removeAll()
-            self.delegate?.onResponse(data: data ?? "")
-
-        }
-        
-        if findInit() {
-            let data = String(bytes: self.buffer, encoding: String.Encoding.utf8) ?? ""
-            //self.buffer.removeAll()
-            self.delegate?.onInit(version: data)
-        }
-            
         if findError() {
-            let err = String(bytes: buffer, encoding: String.Encoding.utf8)
-            print("MPD Error: \(err ?? "Unknown")")
+            let err = String(decoding: self.buffer, as: UTF8.self)
+            print("MPD Error: \(err)")
             self.buffer.removeAll()
-            self.delegate?.onError(err: err ?? "")
+            self.delegate?.onError(err: err)
+        } else if findBufferEnd() {
+            //print("[End]")
+            let data = String(decoding: self.buffer, as: UTF8.self)
+            self.buffer.removeAll()
+            self.delegate?.onResponse(data: data)
         }
     }
-    
+
     func errorCaught(
         context: ChannelHandlerContext,
         error: Error
     ) {
         print("Error: \(error)")
         context.close(promise: nil)
-        self.delegate?.onError(err: error.localizedDescription)
+        self.delegate?.onConnectionLost(err: error.localizedDescription)
     }
-    
+
     func channelActive(context: ChannelHandlerContext) {
         self.delegate?.onStateChange(msg: "connected")
     }
-    
+
     func channelInactive(context: ChannelHandlerContext) {
         self.delegate?.onStateChange(msg: "disconnected")
+        // Fail whoever is waiting for a reply on this socket; a no-op when nothing is pending.
+        self.buffer.removeAll()
+        self.delegate?.onConnectionLost(err: "Connection closed")
     }
     
     func channelReadComplete(context: ChannelHandlerContext) {
@@ -295,11 +377,11 @@ struct ConnectionPoolConfiguration {
 
     init(
         minConnections: Int = 1,
-        maxConnections: Int = 2,
+        maxConnections: Int = 4,
         maxIdleTime: TimeInterval = 300,
         connectionTimeout: TimeInterval = 30,
         healthCheckInterval: TimeInterval = 60,
-        acquireTimeout: TimeInterval? = 30,
+        acquireTimeout: TimeInterval? = 5,
         maxWaitingRequests: Int = 100
     ) {
         self.minConnections = minConnections
@@ -383,15 +465,11 @@ final class MPDConnectionPool {
                     }
                     
                     return self.lock.withLock { () -> EventLoopFuture<MPDConnection> in
-                        self.pendingCreations -= 1
-                        if pooled.password != nil {
-                            do {
-                                try pooled.writeMessage("password \(pooled.password!)\n")
-                            } catch {
-                            }
-                        }
-
                         if pooled.channel.isActive {
+                            // Only the success path decrements here; any failure (including the
+                            // connectionFailed below) is decremented once by flatMapError.
+                            self.pendingCreations -= 1
+                            pooled.login()
                             self.busyConnections.insert(ObjectIdentifier(pooled.channel))
                             pooled.lastUsedAt = Date()
                             return eventLoop.makeSucceededFuture(pooled)
@@ -443,8 +521,10 @@ final class MPDConnectionPool {
     func release(connection: MPDConnection) {
         lock.withLock {
             let id = ObjectIdentifier(connection.channel)
-            busyConnections.remove(id)
-            
+            // A connection that isn't marked busy was already released (or never acquired); returning it
+            // again would put the same socket in the pool twice and let two requests share it.
+            guard busyConnections.remove(id) != nil else { return }
+
             // Check if there are waiting requests
             if !waitingQueue.isEmpty && connection.channel.isActive && !isShutdown {
                 let request = waitingQueue.removeFirst()
@@ -548,13 +628,8 @@ final class MPDConnectionPool {
     
     private func loginToConnections() {
         lock.withLock {
-            for (_, pooled) in availableConnections.enumerated() {
-                if pooled.password != nil {
-                    do {
-                        try pooled.writeMessage("password \(pooled.password!)\n")
-                    } catch {
-                    }
-                }
+            for pooled in availableConnections {
+                pooled.login()
             }
         }
     }
@@ -604,6 +679,8 @@ final class MPDConnectionPool {
                             self?.lock.withLock {
                                 self?.pendingCreations -= 1
                                 if case .success(let pooled) = result {
+                                    // Replacement connections need to authenticate too.
+                                    pooled.login()
                                     self?.availableConnections.append(pooled)
                                 }
                             }
@@ -973,6 +1050,8 @@ class GetQueueHandler: MPDPooledClient {
         let lines = data.split(whereSeparator: \.isNewline)
         var i: Int = -1
         for line in lines {
+            // Ignore anything that arrives before the first "file:" line (e.g. a stray greeting/OK line).
+            if i < 0 && !line.hasPrefix(Prefixes.FILE_PREFIX) { continue }
             if line.hasPrefix(Prefixes.TITLE_PREFIX) {
                 songs[i].title = String(line.dropFirst(Prefixes.TITLE_PREFIX.count))
             } else if line.hasPrefix(Prefixes.ARTIST_PREFIX) {
@@ -1021,15 +1100,20 @@ class GetQueueHandler: MPDPooledClient {
                 songs[i].name = name
             }
         }
-        
+
         self.listener?.onQueueReceived(songs)
-        self.connectionPool.release(connection: self.connection!)
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
     }
-    
+
     override func onError(err: String) {
-        //self.listener?.onError(err)
         print("getQueue Error: \(err)")
-        self.connectionPool.release(connection: self.connection!)
+        // Tell the model, otherwise its loading spinner stays up forever.
+        self.listener?.onError(err)
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
     }
 }
 
@@ -1125,16 +1209,33 @@ class GetStatusHandler: MPDPooledClient {
                 if let intValue = Int(songcount) {
                     status.songCount = intValue
                 }
+            } else if line.hasPrefix(Prefixes.PLAYLIST_PREFIX) {
+                // "playlist: N" is the queue version; it changes on every queue modification.
+                // ("playlistlength: N" does not match this prefix.)
+                let version = String(line.dropFirst(Prefixes.PLAYLIST_PREFIX.count))
+                if let intValue = Int(version) {
+                    status.playlistVersion = intValue
+                }
             }
         }
         //print(status.currentSong)
-        self.listener?.onStatus(status)
-        self.connectionPool.release(connection: self.connection!)
+        // A real status reply always carries "state:". An empty one means this was some other command's
+        // reply; publishing it would blank the current song and volume in the UI.
+        if status.state.isEmpty {
+            self.listener?.onError("Unexpected reply to status request")
+        } else {
+            self.listener?.onStatus(status)
+        }
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
     }
-    
+
     override func onError(err: String) {
         self.listener?.onError(err)
-        self.connectionPool.release(connection: self.connection!)
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
     }
 }
 
@@ -1235,9 +1336,11 @@ class RunCommandHandler: MPDPooledClient {
         self.initConnection()
     }
     
-    func clear(listener: ErrorListener?) {
+    // cmdlistener.onComplete() is called once MPD has acknowledged the clear.
+    func clear(listener: ErrorListener?, cmdlistener: CommandListener? = nil) {
         self.command = .clear
         self.listener = listener
+        self.cmdlistener = cmdlistener
         self.initConnection()
     }
 
@@ -1250,15 +1353,18 @@ class RunCommandHandler: MPDPooledClient {
     }
 
     override func onResponse(data: String) {
-        if cmdlistener != nil {
-            cmdlistener?.onComplete()
+        // Release first so a follow-up request from the callback can reuse this connection.
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
         }
-        self.connectionPool.release(connection: self.connection!)
+        cmdlistener?.onComplete()
     }
-    
+
     override func onError(err: String) {
         self.listener?.onError(err)
-        self.connectionPool.release(connection: self.connection!)
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
     }
 }
 
@@ -1297,6 +1403,14 @@ class AddSongsToQueueHandler: MPDPooledClient {
         for _ in lines {}
         self.connectionPool.release(connection: self.connection!)
     }
+
+    // Without this an MPD error ("ACK ...") leaked the pooled connection.
+    override func onError(err: String) {
+        print("AddSongsToQueueHandler err \(err)")
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
+    }
 }
 
 class AddSongsToPlaylistHandler: MPDPooledClient {
@@ -1329,6 +1443,9 @@ class AddSongsToPlaylistHandler: MPDPooledClient {
     
     override func onError(err: String) {
         print(err)
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
     }
 }
 
@@ -1569,6 +1686,14 @@ class PlaylistCommandHandler: MPDPooledClient {
         for _ in lines {}
         self.connectionPool.release(connection: self.connection!)
     }
+
+    // Without this an MPD error ("ACK ...") leaked the pooled connection.
+    override func onError(err: String) {
+        print("PlaylistCommandHandler err \(err)")
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
+    }
 }
 
 class GetAllGenresHandler: MPDPooledClient {
@@ -1699,55 +1824,81 @@ class QueueCommandHandler: MPDPooledClient {
     var id: Int = 0
     var to: Int = 0
     var command: QueueCommand?
- 
+    // Called once with nil on success, or with an error message (transport error or MPD "ACK ...").
+    private var completion: ((String?) -> Void)?
+
     func initConnection() {
+        let command: String
+        switch self.command! {
+        case .move:
+            command = "swapid \(self.id) \(self.to)\n"
+        case .delete:
+            command = "deleteid \(self.id)\n"
+        case .moveAfterCurrent:
+            command = "moveid \(self.id) +0\n"
+        }
+        print(command)
         do {
-            self.connection = try connectionPool.getConnection()
-            var command: String = ""
-            switch self.command! {
-            case .move:
-                command += "swapid \(self.id) \(self.to)\n"
-            case .delete:
-                command += "deleteid \(self.id)\n"
-            case .moveAfterCurrent:
-                command += "moveid \(self.id) +0\n"
+            let conn = try connectionPool.getConnection()
+            self.connection = conn
+            do {
+                try conn.runCommand(self, cmd: command)
+            } catch {
+                release()
+                finish(error.localizedDescription)
             }
-            print(command)
-            try self.connection!.runCommand(self, cmd: command)
         } catch {
+            print("QueueCommandHandler could not get a connection: \(error)")
+            finish(error.localizedDescription)
         }
     }
+
+    private func release() {
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
+        self.connection = nil
+    }
+
+    private func finish(_ error: String?) {
+        let c = self.completion
+        self.completion = nil   // guarantees the completion fires at most once
+        c?(error)
+    }
     
-    func move(_ id: Int, to: Int) {
+    func move(_ id: Int, to: Int, completion: ((String?) -> Void)? = nil) {
         self.id = id
         self.to = to
         self.command = .move
+        self.completion = completion
         self.initConnection()
     }
     
-    func moveAfterCurrent(_ id: Int) {
+    func moveAfterCurrent(_ id: Int, completion: ((String?) -> Void)? = nil) {
         self.id = id
         self.command = .moveAfterCurrent
+        self.completion = completion
         self.initConnection()
     }
     
-    func delete(_ id: Int) {
+    func delete(_ id: Int, completion: ((String?) -> Void)? = nil) {
         self.id = id
         self.command = .delete
+        self.completion = completion
         self.initConnection()
     }
     
     override func onResponse(data: String) {
-        let lines = data.split(whereSeparator: \.isNewline)
-
-        for _ in lines {}
-        self.connectionPool.release(connection: self.connection!)
+        release()
+        // A command list can fail part-way, so look for an ACK line anywhere in the reply.
+        let ack = data.split(whereSeparator: \.isNewline).first { $0.hasPrefix("ACK") }
+        finish(ack.map { String($0) })
     }
     
     override func onError(err: String) {
         print("QueueCommandHandler err \(err)")
-
-        self.connectionPool.release(connection: self.connection!)
+        release()
+        finish(err)
     }
 }
 
@@ -1755,6 +1906,15 @@ class RandomQueueHandler: MPDPooledClient {
     var listener: CommandListener?
     var connection: MPDConnection?
     var count = 0
+    // false while waiting for the search results, true once the clear+add batch has been sent
+    private var applying = false
+
+    private func release() {
+        if let c = self.connection {
+            self.connectionPool.release(connection: c)
+        }
+        self.connection = nil
+    }
 
     func generate(size: Int, songCount: Int, listener: CommandListener?) {
         self.listener = listener
@@ -1774,10 +1934,19 @@ class RandomQueueHandler: MPDPooledClient {
 
             try self.connection!.runCommand(self, cmd: command)
         } catch {
+            self.listener?.onError(error.localizedDescription)
         }
     }
 
     override func onResponse(data: String) {
+        if applying {
+            // Reply to the clear+add batch. Only now is the connection free for anyone else:
+            // releasing it earlier let this reply arrive at an unrelated handler.
+            release()
+            self.listener?.onComplete()
+            return
+        }
+
         let lines = data.split(whereSeparator: \.isNewline)
         var run: Bool = false
         var command: String = "command_list_begin\n"
@@ -1785,30 +1954,29 @@ class RandomQueueHandler: MPDPooledClient {
         for line in lines {
             if line.hasPrefix(Prefixes.FILE_PREFIX) {
                 run = true
-                let file = String(line.dropFirst(Prefixes.FILE_PREFIX.count))
+                let file = cleanse(String(line.dropFirst(Prefixes.FILE_PREFIX.count)))
                 command += "add \"\(file)\"\n";
-            } else if line == "OK" {
-                count += 1
-                print("count: \(count)")
-                if count > 1 {
-                    self.listener?.onComplete()
-                }
             }
         }
         command += "command_list_end\n"
-        if (run) {
-            do {
-                try self.connection!.runCommand(self, cmd: command)
-            } catch {
-            }
+        guard run, let connection = self.connection else {
+            release()
+            return
         }
-        self.connectionPool.release(connection: self.connection!)
+        applying = true
+        do {
+            // The connection stays ours until the reply to this batch arrives.
+            try connection.runCommand(self, cmd: command)
+        } catch {
+            release()
+            self.listener?.onError(error.localizedDescription)
+        }
     }
     
     override func onError(err: String) {
         print("Random Queue error: \(err)")
+        release()
         self.listener?.onError(err)
-        self.connectionPool.release(connection: self.connection!)
     }
 }
 
